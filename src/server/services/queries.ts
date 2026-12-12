@@ -19,6 +19,7 @@ import { getSettings } from "./settings";
 import { escalationSweep, slaState } from "./sla";
 import { URGENCY_RANK } from "./rules";
 import { TICKET_LABEL } from "./tickets";
+import { autopilotSweep, listOutbox, needsYouCount } from "./autopilot";
 
 /** Every read path first runs the idempotent escalation sweep, so what you see is current. */
 function fresh() {
@@ -26,6 +27,7 @@ function fresh() {
   const settings = getSettings();
   const t = now();
   escalationSweep(db, t, settings);
+  autopilotSweep(db, t, settings);
   return { db, settings, t };
 }
 
@@ -105,6 +107,7 @@ export function getTicketDetail(id: number) {
       match: matches.find((m) => m.emailId === e.id) ?? null,
     })),
     drafts: drafts.map((d) => ({ ...d, createdAt: d.createdAt.getTime() })),
+    sent: listOutbox(db, id),
     activity: activity.map((a) => ({ ...a, createdAt: a.createdAt.getTime() })),
     incident: incident ? { ...incident, relatedTickets: related.map((r) => ({ ...r, label: TICKET_LABEL(r.id) })) } : null,
     otherTickets: otherOpen.map((o) => ({ ...o, label: TICKET_LABEL(o.id) })),
@@ -236,6 +239,8 @@ export function getMetrics() {
       slaCompliance: evaluated ? Math.round((met / evaluated) * 1000) / 10 : null,
       slaEvaluated: evaluated,
       spam: byCat.spam,
+      needsYou: needsYouCount(db),
+      autopilotOn: settings.autopilot.enabled ? 1 : 0,
       openIncidents: count(db.select({ n: sql<number>`count(*)` }).from(incidents).where(eq(incidents.status, "open")).get()),
     },
     categoryDistribution: byCat,

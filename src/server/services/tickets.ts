@@ -8,6 +8,8 @@ import { URGENCY_RANK, maxUrgency } from "./rules";
 import { cleanSubject } from "./normalize";
 import type { Settings } from "./settings-defaults";
 import type { Sentiment } from "../db/schema";
+import { requireTeam } from "../tenant";
+import { onOpsTicketStatus } from "./operations";
 
 export interface TicketSeed {
   emailId: number;
@@ -155,7 +157,8 @@ export function mergeIntoTicket(db: Exec, ticketId: number, m: MergeInput, nowMs
   const pr = computePriority({ status: reopened ? "new" : t.status, createdAt: t.createdAt, slaDeadline, resolvedAt: null, baseUrgency: newBase, followUpCount }, nowMs, settings.escalation);
   const effectivePriority = URGENCY_RANK[pr.priority] > URGENCY_RANK[t.effectivePriority] ? pr.priority : t.effectivePriority;
   const route = routeTicket(category, effectivePriority, m.amount, settings.routing);
-  const department = route.department === "senior_review" || t.department == null ? route.department : t.department;
+  // Tickets handed to Operations stay there; otherwise only a senior-review route overrides the original team.
+  const department = t.department === "operations" ? t.department : route.department === "senior_review" || t.department == null ? route.department : t.department;
 
   const updated = db
     .update(tickets)
@@ -213,6 +216,7 @@ export function changeStatus(db: Exec, ticketId: number, to: TicketStatus, nowMs
   if (!STATUSES.includes(to)) throw new Error(`Invalid status ${to}`);
   const t = db.select().from(tickets).where(eq(tickets.id, ticketId)).get();
   if (!t) throw new Error(`Ticket ${ticketId} not found`);
+  if (actor === "user" && t.department === "operations") requireTeam("operations", "move or resolve tickets handed to Operations");
   if (t.status === to) return t;
   const updated = db
     .update(tickets)
@@ -229,6 +233,7 @@ export function changeStatus(db: Exec, ticketId: number, to: TicketStatus, nowMs
   if (to === "resolved") msg += nowMs <= t.slaDeadline.getTime() ? " Resolved within SLA." : " Resolved after the SLA deadline (missed).";
   if (t.status === "resolved") msg += " Ticket reopened; original SLA deadline kept.";
   logActivity(db, { ticketId, type: to === "resolved" ? "resolved" : "status_changed", actor, message: msg, at: nowMs });
+  onOpsTicketStatus(db, t, to, nowMs, actor);
   return updated;
 }
 

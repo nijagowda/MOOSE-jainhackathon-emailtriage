@@ -11,11 +11,13 @@ export async function register() {
   const { getSettings } = await import("./server/services/settings");
   const { now } = await import("./server/services/clock");
   const { kickProcessing } = await import("./server/services/pipeline");
+  const { autopilotSweep } = await import("./server/services/autopilot");
   getDb();
   void kickProcessing();
   g.__escalationTimer = setInterval(() => {
     try {
       escalationSweep(getDb(), now(), getSettings());
+      autopilotSweep(getDb(), now(), getSettings());
     } catch (e) {
       console.error("[escalation] sweep failed", e);
     }

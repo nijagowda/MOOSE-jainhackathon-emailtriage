@@ -43,6 +43,13 @@ async function main() {
   const s = await import("../src/server/db/schema");
   const { setClockOffset } = await import("../src/server/services/settings");
   const db = getDb();
+  // The evaluation measures triage (classification, urgency, threading). Autopilot is switched off so that
+  // automatic replies and closures cannot change what is being measured.
+  {
+    const { updateSettings } = await import("../src/server/services/settings");
+    const { DEFAULT_SETTINGS } = await import("../src/server/services/settings-defaults");
+    updateSettings({ autopilot: { ...DEFAULT_SETTINGS.autopilot, enabled: false } });
+  }
 
   // Replay the set "as of" its last email (+5 min), so SLA states and escalations match what the labeller
   // saw and results don't drift with the real date. Pass --now to use the real clock instead.

@@ -23,7 +23,26 @@ export interface CombinedAnalysis {
   isFollowUp: boolean;
   isContentlessFollowUp: boolean;
   injectionSuspected: boolean;
+  /** 0–1: how sure the classification is, from agreement between the AI and the rules (never from the AI's own claim). */
+  confidence: number;
   rules: RuleAnalysis;
+}
+
+/**
+ * Confidence is computed in code. The AI and the rules engine are two independent readers: when they agree the
+ * result is trusted, when they disagree or the email tried to steer the AI it is not.
+ */
+export function confidenceOf(source: CombinedAnalysis["categorySource"], scores: Record<string, number>, injection: boolean, category: Category): number {
+  if (injection) return 0.2;
+  const sorted = Object.values(scores).sort((a, b) => b - a);
+  const top = sorted[0] ?? 0;
+  const margin = top - (sorted[1] ?? 0);
+  if (source === "llm_rules_agree") return top >= 2 ? 0.97 : 0.9;
+  // The AI decided alone. Trusted when the rules had no strong view. Spam is also trusted here, because a clear
+  // customer request (rule score 3+) is never allowed to be filed as spam in the first place (rules_override).
+  if (source === "llm") return top < 1.5 || category === "spam" ? 0.8 : 0.55;
+  if (source === "rules_override") return 0.5;
+  return top >= 3 && margin >= 2 ? 0.9 : top >= 1.5 && margin >= 1 ? 0.8 : 0.6; // rules only
 }
 
 /**
@@ -116,6 +135,7 @@ export function combineAnalysis(
     isFollowUp: rules.isFollowUp || (ai?.is_follow_up ?? false),
     isContentlessFollowUp: rules.isContentlessFollowUp,
     injectionSuspected: injection,
+    confidence: confidenceOf(categorySource, rules.scores, injection, category),
     rules,
   };
 }

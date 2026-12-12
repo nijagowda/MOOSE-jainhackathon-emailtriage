@@ -67,8 +67,8 @@ const FEATURES = [
   },
   {
     icon: MessageSquareText,
-    title: "Replies drafted from the thread",
-    body: "Drafts use the whole conversation and flag promises an agent shouldn't make. Nothing is sent without a person.",
+    title: "Autopilot for routine emails",
+    body: "Known questions are answered, small refunds approved and fixed tickets closed automatically. Anything unusual stops and waits for a person, with the reasons shown.",
   },
 ];
 

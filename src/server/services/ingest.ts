@@ -5,6 +5,7 @@ import { getDb } from "../db/client";
 import { customers, duplicateSuppressions, emails, type IngestSource } from "../db/schema";
 import { contentHash, normalizeAddress, normalizeSubject } from "./normalize";
 import { now } from "./clock";
+import { htmlToText, looksLikeHtml } from "./html";
 
 /** Validated shape of one inbound email, whatever channel it came from. */
 export const EmailInput = z.object({
@@ -12,7 +13,8 @@ export const EmailInput = z.object({
   from_name: z.string().trim().max(200).nullish(),
   from_email: z.email("from_email must be a valid email address").max(320),
   subject: z.string().trim().max(500).default(""),
-  body: z.string().trim().min(1, "body is required").max(50_000, "body is too long (max 50,000 chars)"),
+  body: z.string().trim().min(1, "body is required (an HTML email needs some readable text)").max(50_000, "body is too long (max 50,000 chars)"),
+  body_html: z.string().max(1_000_000, "HTML body is too large (max 1 MB)").nullish(),
   received_at: z.union([z.string(), z.number()]).nullish(),
   in_reply_to: z.string().trim().max(1000).nullish(),
   references: z.string().trim().max(4000).nullish(),
@@ -35,6 +37,11 @@ const ALIASES: Record<string, keyof EmailInput> = {
   subject: "subject",
   body: "body",
   content: "body",
+  html: "body_html",
+  body_html: "body_html",
+  html_body: "body_html",
+  bodyhtml: "body_html",
+  htmlbody: "body_html",
   text: "body",
   message: "body",
   received_at: "received_at",
@@ -53,6 +60,23 @@ export function parseAddress(v: string): { name: string | null; email: string } 
   const m = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(v);
   if (m) return { name: m[1].trim() || null, email: m[2].trim() };
   return { name: null, email: v.trim() };
+}
+
+/** Raw HTML is far larger than its text: allow up to 1 MB before conversion (text limit still applies after). */
+const MAX_HTML = 1_000_000;
+
+/**
+ * HTML emails: converts the HTML to clean text for `body` and keeps the original in `body_html`.
+ * If a plain-text part was sent as well (multipart email: `body` text + `html`), the text part is used as is.
+ */
+export function prepareHtml(rec: Record<string, unknown>): { hiddenText: string | null; format: "text" | "html" } {
+  const body = typeof rec.body === "string" ? rec.body : null;
+  if (body && body.length <= MAX_HTML && looksLikeHtml(body)) rec.body_html ??= body;
+  const html = typeof rec.body_html === "string" ? rec.body_html : null;
+  if (!html || html.length > MAX_HTML) return { hiddenText: null, format: "text" };
+  const conv = htmlToText(html);
+  if (!body || body === html) rec.body = conv.text;
+  return { hiddenText: conv.hiddenText, format: "html" };
 }
 
 /** Maps loosely-named fields (CSV headers, JSON keys) onto EmailInput keys. */
@@ -145,7 +169,9 @@ export function ingestEmails(records: Record<string, unknown>[], source: IngestS
   const summary: IngestSummary = { received: records.length, accepted: 0, duplicates: [], invalid: [], emailIds: [] };
 
   records.forEach((raw, index) => {
-    const parsed = EmailInput.safeParse(normalizeRecord(raw));
+    const rec = normalizeRecord(raw);
+    const html = prepareHtml(rec);
+    const parsed = EmailInput.safeParse(rec);
     if (!parsed.success) {
       summary.invalid.push({ index, errors: parsed.error.issues.map((i) => `${i.path.join(".") || "record"}: ${i.message}`) });
       return;
@@ -192,6 +218,9 @@ export function ingestEmails(records: Record<string, unknown>[], source: IngestS
             subject: e.subject,
             normalizedSubject: normalizeSubject(e.subject),
             body: e.body,
+            bodyFormat: html.format,
+            bodyHtml: html.format === "html" ? (e.body_html ?? null) : null,
+            hiddenText: html.hiddenText,
             inReplyTo: e.in_reply_to ?? null,
             references: e.references ?? null,
             receivedAt: new Date(receivedAt),

@@ -8,9 +8,9 @@ export const TICKET_CATEGORIES = ["bug_report", "refund_request", "general_inqui
 export const URGENCIES = ["critical", "high", "medium", "low"] as const;
 export const SENTIMENTS = ["positive", "neutral", "negative"] as const;
 export const STATUSES = ["new", "draft_ready", "ticket_created", "resolved"] as const;
-export const DEPARTMENTS = ["engineering", "finance", "support", "senior_review"] as const;
+export const DEPARTMENTS = ["engineering", "finance", "support", "senior_review", "operations"] as const;
 export const EMAIL_STATUSES = ["pending", "processing", "processed", "needs_review", "failed"] as const;
-export const SOURCES = ["paste", "csv", "json", "sample"] as const;
+export const SOURCES = ["paste", "csv", "json", "sample", "mcp"] as const;
 export const PROVIDERS = ["gemini", "groq", "rules"] as const;
 export const MATCH_DECISIONS = [
   "auto_merged",
@@ -86,6 +86,9 @@ export const tickets = sqliteTable(
     slaPolicyName: text("sla_policy_name").notNull(),
     slaDeadline: ts("sla_deadline").notNull(),
     incidentId: integer("incident_id").references(() => incidents.id),
+    /** Set when autopilot asked the customer a question; cleared when they write back. Drives nudges and auto-close. */
+    awaitingCustomerSince: ts("awaiting_customer_since"),
+    nudgedAt: ts("nudged_at"),
     createdAt: ts("created_at").notNull(),
     lastActivityAt: ts("last_activity_at").notNull(),
     resolvedAt: ts("resolved_at"),
@@ -112,6 +115,11 @@ export const emails = sqliteTable(
     subject: text("subject").notNull(),
     normalizedSubject: text("normalized_subject").notNull(),
     body: text("body").notNull(),
+    /** "html" when the email arrived as HTML: `body` then holds the converted text and `bodyHtml` the original. */
+    bodyFormat: text("body_format", { enum: ["text", "html"] }).notNull().default("text"),
+    bodyHtml: text("body_html"),
+    /** Text that was visually hidden in the HTML (removed before analysis, kept for audit). */
+    hiddenText: text("hidden_text"),
     inReplyTo: text("in_reply_to"),
     references: text("references"),
     receivedAt: ts("received_at").notNull(),
@@ -164,6 +172,8 @@ export const emailAnalyses = sqliteTable("email_analyses", {
   currency: text("currency"),
   isFollowUp: integer("is_follow_up", { mode: "boolean" }).notNull(),
   injectionSuspected: integer("injection_suspected", { mode: "boolean" }).notNull().default(false),
+  /** 0–1, computed in code from how strongly the AI and the rules agree. Autopilot acts alone only above a threshold. */
+  confidence: real("confidence"),
   provider: text("provider", { enum: PROVIDERS }).notNull(),
   model: text("model"),
   latencyMs: integer("latency_ms"),
@@ -256,6 +266,101 @@ export const activityLogs = sqliteTable(
   },
   (t) => [index("activity_ticket_idx").on(t.ticketId, t.createdAt), index("activity_created_idx").on(t.createdAt)],
 );
+
+/** Short timeline of what happened to bugs handed to the Operations team ("Recent updates"). */
+export const opsUpdates = sqliteTable(
+  "ops_updates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    incidentId: integer("incident_id").references(() => incidents.id, { onDelete: "cascade" }),
+    ticketId: integer("ticket_id").references(() => tickets.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    actor: text("actor", { enum: ["system", "support", "operations"] }).notNull(),
+    message: text("message").notNull(),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [index("ops_updates_created_idx").on(t.createdAt), index("ops_updates_incident_idx").on(t.incidentId)],
+);
+
+export const AUTOPILOT_STATUSES = ["done", "pending", "approved", "declined", "undone"] as const;
+export type AutopilotStatus = (typeof AUTOPILOT_STATUSES)[number];
+
+/** What an autopilot action does when it runs. Built by policy code only, never by the LLM. */
+export interface AutopilotPlan {
+  reply?: { subject: string; body: string } | null;
+  /** used instead of `reply` when a person declines the action (e.g. a refund outside policy) */
+  declineReply?: { subject: string; body: string } | null;
+  refund?: { orderId: string; amount: number; currency: string } | null;
+  resolve?: boolean;
+  setStatus?: TicketStatus;
+  awaitCustomer?: boolean;
+  facts?: Array<{ label: string; value: string }>;
+}
+
+/**
+ * One row per decision autopilot made. "done" = it acted on its own; "pending" = it stopped and asked a person
+ * (the "Needs you" queue). Every row keeps its reasons, so each automatic action can be explained and undone.
+ */
+export const autopilotActions = sqliteTable(
+  "autopilot_actions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    emailId: integer("email_id").references(() => emails.id, { onDelete: "cascade" }),
+    ticketId: integer("ticket_id").references(() => tickets.id, { onDelete: "cascade" }),
+    incidentId: integer("incident_id").references(() => incidents.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    status: text("status", { enum: AUTOPILOT_STATUSES }).notNull(),
+    title: text("title").notNull(),
+    reasons: text("reasons", { mode: "json" }).$type<string[]>().notNull(),
+    plan: text("plan", { mode: "json" }).$type<AutopilotPlan>().notNull(),
+    confidence: real("confidence"),
+    /** makes repeatable actions (holding reply per ticket, nudge per ticket) happen once */
+    dedupeKey: text("dedupe_key").unique(),
+    decidedBy: text("decided_by"),
+    /** name of the API key when an AI agent made the decision over MCP */
+    decidedVia: text("decided_via"),
+    decidedAt: ts("decided_at"),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [index("autopilot_status_idx").on(t.status, t.createdAt), index("autopilot_ticket_idx").on(t.ticketId), index("autopilot_email_idx").on(t.emailId)],
+);
+
+/** Replies the system sent. In this prototype sending is simulated: the message is stored here, not emailed. */
+export const outboxMessages = sqliteTable(
+  "outbox_messages",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    ticketId: integer("ticket_id").references(() => tickets.id, { onDelete: "cascade" }),
+    actionId: integer("action_id").references(() => autopilotActions.id, { onDelete: "set null" }),
+    toEmail: text("to_email").notNull(),
+    toName: text("to_name"),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    kind: text("kind").notNull(),
+    sentBy: text("sent_by", { enum: ["autopilot", "support", "operations"] }).notNull(),
+    /** name of the API key when an AI agent sent it over MCP */
+    sentVia: text("sent_via"),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [index("outbox_ticket_idx").on(t.ticketId, t.createdAt)],
+);
+
+/** Mock order system. Stands in for the shop's real order database, which this prototype is not connected to. */
+export const orders = sqliteTable("orders", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  /** canonical order number, same form as email_identifiers.value */
+  orderId: text("order_id").notNull().unique(),
+  raw: text("raw").notNull(),
+  customerEmail: text("customer_email").notNull(),
+  item: text("item").notNull(),
+  total: real("total").notNull(),
+  currency: text("currency").notNull(),
+  placedAt: ts("placed_at").notNull(),
+  refundedAmount: real("refunded_amount").notNull().default(0),
+  refundedAt: ts("refunded_at"),
+  /** true = generated on first lookup because no real order system is connected */
+  simulated: integer("simulated", { mode: "boolean" }).notNull().default(true),
+});
 
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),

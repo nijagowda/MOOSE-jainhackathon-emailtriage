@@ -7,6 +7,7 @@ import { cosine, fromBuffer, lexicalCosine, lexicalVector } from "./similarity";
 import { stripQuoted } from "./normalize";
 import { errorCodes } from "./error-codes";
 import type { Settings } from "./settings-defaults";
+import { handToOperations } from "./operations";
 
 const INCIDENT_EMBEDDING_STRONG = 0.88;
 
@@ -71,6 +72,7 @@ export function detectIncident(db: Exec, ticket: TicketRow, nowMs: number, cfg: 
   if (customers.size < cfg.minCustomers) return null;
 
   let incidentId = cluster.find((t) => t.incidentId)?.incidentId ?? null;
+  const created = incidentId == null;
   const severity = cluster.reduce((s, t) => (URGENCY_RANK[t.effectivePriority] > URGENCY_RANK[s] ? t.effectivePriority : s), ticket.effectivePriority);
   const first = Math.min(...cluster.map((t) => t.createdAt.getTime()));
   const last = Math.max(...cluster.map((t) => t.createdAt.getTime()));
@@ -103,6 +105,7 @@ export function detectIncident(db: Exec, ticket: TicketRow, nowMs: number, cfg: 
         .run();
     }
   }
+  const joined = cluster.filter((t) => t.incidentId !== incidentId);
   for (const t of cluster) {
     if (t.incidentId === incidentId) continue;
     db.update(tickets).set({ incidentId }).where(eq(tickets.id, t.id)).run();
@@ -115,5 +118,6 @@ export function detectIncident(db: Exec, ticket: TicketRow, nowMs: number, cfg: 
       at: nowMs,
     });
   }
+  if (joined.length) handToOperations(db, incidentId, joined, customers.size, created, nowMs);
   return incidentId;
 }

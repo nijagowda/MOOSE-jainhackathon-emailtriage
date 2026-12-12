@@ -86,6 +86,63 @@ The first run was hit by Gemini 503 overload, so it also measured the fallback c
 
 \* After the first v1 run, two general fixes were made (an ambiguity-rule bug and the follow-up phrases "checking in / circling back"), so v1 is no longer clean. v2 was written afterwards. One later threading change (new subject + no follow-up wording → new conversation) was tuned on the dev set only.
 
+## Autopilot
+
+After an email is triaged, **policy code** (not the AI) decides what happens next and either does it or stops and asks a person. Open **Mission Control** (`/mission`) to watch it.
+
+| Email | What autopilot does on its own | When it stops and asks a person |
+|---|---|---|
+| Spam | Filters it; no ticket, no SLA clock | Low confidence. Any email can be restored with "Not spam" |
+| Question | Answers from a matching help article (text copied from the article) and closes the ticket | No article matches, the email mentions an order/account, or it is long or high priority |
+| Refund | Looks up the order, checks owner, age and amount, issues the refund, confirms to the customer, closes the ticket | Above the limit ($100), older than 30 days, order belongs to someone else, order not found |
+| Refund with no order number | Asks for it; when the customer replies with it, the refund policy runs | |
+| Bug report | Acknowledges and routes to the right team | Critical bugs always also get a named person |
+| Same bug from 3+ customers | Sends each affected customer one outage update and hands the tickets to Operations. When Operations clicks **Mark fixed and notify everyone**, every customer is told and every ticket closed | |
+| Follow-up | Merges it. "Thanks, it works now" closes the ticket; a "where is my refund" gets the refund status | The customer is chasing or frustrated |
+| Silence | One reminder after 24h, then closes after another 48h (reopens if the customer writes) | |
+
+- **Safety:** the AI only reads and classifies. Autopilot acts alone only if its mode is *Auto*, the confidence is above the threshold (confidence is computed in code from the AI and the rules engine agreeing) and the email did not try to instruct the AI. Otherwise the same action is prepared and waits in **Needs you**.
+- **Every action has reasons and an Undo.** Undoing a refund reverses it in the order system and reopens the ticket.
+- **Autopilot dial** (Mission Control → Rules, or Settings): Off / Suggest / Auto for each kind of email, plus the confidence threshold, refund limit, refund window and reminder timing.
+- **Automation rate:** emails handled with no person involved ÷ emails handled. Measured on the 26-email live script with Gemini: 20 of 26 (77%) in one run, 19 of 26 (73%) in another; the figure varies a little between runs because the AI's classification does.
+- **What is simulated in this prototype:** sending (replies are stored in an outbox, shown as "Replies sent" on the ticket) and the order system (`orders` table; an unknown order number gets a generated order so the refund policy can be shown, switchable in the rules). `ingestEmails()` is the single entry point a real mailbox webhook would call.
+- **Live inbox:** Mission Control → **Start live inbox** delivers 26 scripted emails one at a time (`src/server/data/live-set.ts`). "Replay" clears the workspace first.
+- The evaluation scripts and the older tests switch autopilot off, so the triage measurements below are unaffected.
+
+## AI agents over MCP
+
+ResolveIQ is also an **MCP server**, so a team can let its own AI agent (Claude Code, Cursor, Claude Desktop or any
+MCP client) work the support queue. Design brief: [docs/MCP_MASTER_PROMPT.md](docs/MCP_MASTER_PROMPT.md).
+
+**Connect:**
+1. Go to Settings, then "Connect an AI agent". Create a key and choose its team (Support / Operations) and whether it can act or only read.
+2. Copy the command shown, for example:
+   `claude mcp add --transport http resolveiq http://localhost:3000/api/mcp --header "Authorization: Bearer riq_…"`
+3. Ask the agent: *"Use the clear_my_queue prompt from resolveiq"* or *"What's waiting for me in ResolveIQ?"*
+
+| Read tools (any key) | Act tools ("can act" keys only) |
+|---|---|
+| `get_overview`, `list_needs_you`, `list_tickets`, `get_ticket`, `lookup_order`, `search_help_articles`, `list_incidents` | `approve_action`, `decline_action`, `undo_action`, `send_reply`, `set_ticket_status`, `add_emails` |
+
+There is also a prompt, `clear_my_queue(max_refund)`.
+
+**Safety**
+- **Same rules as people.** Every tool calls the same service functions as the UI, so an agent cannot skip a check. A Support key is refused on tickets handed to Operations, and a decided item cannot be decided again.
+- **No AI approval for injection.** An agent can never approve an item whose email tried prompt injection. A person must decide it in Mission Control.
+- **Customer text is marked untrusted.** It is passed to the agent inside `<customer_email untrusted="true">` tags, and the server instructions tell the agent never to follow instructions found there.
+- **Keys.** They are random, shown once, stored only as SHA-256 hashes, tied to one company, revocable, and limited to 240 calls per minute.
+- **Audit.** Every action an agent takes is recorded with the key's name ("via Claude Code" in Mission Control, on the ticket page and in the activity log), and it can be undone.
+
+**Transport:** Streamable HTTP at `/api/mcp`, stateless, JSON responses. It works with `next dev`, `next start` and serverless.
+
+## Operations team
+
+- When **3 or more different customers report the same bug within 2 hours** (configurable in Settings), their tickets are grouped into one incident and **handed to the Operations team**. Each customer keeps their own ticket.
+- **Operations page** (`/operations`): each bug with the list of affected customers' tickets. Operations can open each ticket, **write one reply for all of them** (AI or template; `{{first_name}}` is filled in per customer and saved as a draft on every open ticket), resolve tickets one by one or **Mark fixed and notify everyone** (each customer is told and every ticket closed). The bug closes when its last ticket is resolved, and reopens if a customer writes again.
+- **Only Operations can reply to, move or resolve these tickets.** Support still sees them (marked "With Operations") but the controls are locked, and the API refuses with 403.
+- **Recent updates**: a short timeline (sent to Operations, another customer reported it, shared reply drafted, ticket resolved, bug resolved, reopened) on the Operations page and the Dashboard.
+- **Working as Support / Operations**: a switch in the sidebar. It's stored per login session, so people sharing the demo workspace don't switch each other.
+
 ## Accounts and workspaces
 
 - **Create a company account** at `/register` (company name, your name, work email, password). Each company gets its **own workspace**: a separate SQLite file under `data/tenants/`, so one company can never see another's emails or tickets.
@@ -97,7 +154,8 @@ The first run was hit by Gemini 503 overload, so it also measured the fallback c
 ## Using the app
 
 - **⌘K / Ctrl+K** anywhere: jump to any ticket, customer or page, or run demo actions.
-- **Sidebar:** live badges (emails awaiting review, tickets past SLA) and demo-clock buttons (+1h, +3h, reset).
+- **Mission Control** is the home screen: automation rate, the Needs-you queue (J/K to move, A approve, D decline) and a live feed of what autopilot did.
+- **Sidebar:** live badges (decisions waiting, emails awaiting review, tickets past SLA) and demo-clock buttons (+1h, +3h, +1d, reset).
 - **Demo guide** (sidebar): a live checklist of the required demo moments, ticked from real data, with one-click links.
 - **Board:** click a card for a quick-view drawer (status, SLA, why this priority, latest emails); quick filters for breached / at-risk / incident / follow-ups.
 - **Dashboard:** "Needs attention now" queue, breached first, then at risk, then critical.
@@ -105,7 +163,9 @@ The first run was hit by Gemini 503 overload, so it also measured the fallback c
 
 ## Demo script (≈6 min)
 
-1. **Inbox → Load sample inbox**: 101 emails, 6 exact duplicates suppressed, live progress bar.
+0. **Mission Control → Start live inbox**: 26 emails arrive one by one. Watch questions answered, two refunds approved, an outage spotted (4 customers, 502 on payment), a prompt-injection refund held back, and a stolen-order refund blocked. Approve the $640 refund with **A**; undo any action from the feed. Switch to **Operations** and click **Mark fixed and notify everyone**.
+
+1. **Inbox → Load sample inbox**: 104 emails (3 of them HTML), 6 exact duplicates suppressed, live progress bar.
 2. Open an email: category, reasoning tags, urgency explanation, extracted IDs.
 3. **Board**: TKT for *"Charged twice for order ORD-58213"* — 3 emails (reply, changed subject, "third email") merged; SLA preserved.
 4. Same customer's *"Changing delivery address"* is a separate ticket. John Patel's two "Refund request" emails (ORD-70001 vs ORD-70002) stay separate (conflicting-id blocker).

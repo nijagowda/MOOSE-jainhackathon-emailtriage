@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ArrowUpRight, Mail, MessagesSquare, Radar, X } from "lucide-react";
+import { ArrowUpRight, Lock, Mail, MessagesSquare, Radar, Wrench, X } from "lucide-react";
+import { OPS_LOCK_TEXT, lockedFor, useTeam } from "@/lib/team";
 import { api, useServerClock } from "@/lib/api";
 import { notifyDataChanged } from "@/lib/ops";
 import { DEPARTMENT_LABEL, STATUSES, STATUS_LABEL, cn, fmtRelative, type Category, type Status, type Urgency } from "@/lib/format";
@@ -44,6 +45,7 @@ export function TicketDrawer({ ticketId, onClose, onChanged }: { ticketId: numbe
   const error = loaded && loaded.id === ticketId ? (loaded.error ?? null) : null;
   const setD = (next: DrawerDetail) => setLoaded({ id: next.ticket.id, d: next });
   const [busy, setBusy] = useState<Status | null>(null);
+  const { role } = useTeam();
   const nowMs = useServerClock(d?.serverNow);
 
   useEffect(() => {
@@ -61,6 +63,7 @@ export function TicketDrawer({ ticketId, onClose, onChanged }: { ticketId: numbe
   }, [ticketId, onClose]);
 
   if (ticketId == null) return null;
+  const locked = lockedFor(role, d?.ticket.department);
 
   async function setStatus(to: Status) {
     if (!d || d.ticket.status === to) return;
@@ -139,6 +142,8 @@ export function TicketDrawer({ ticketId, onClose, onChanged }: { ticketId: numbe
                 </div>
               </div>
 
+              {t.department === "operations" && <OpsNotice locked={locked} incidentId={t.incidentId} />}
+
               <section>
                 <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Status</div>
                 <div className="grid grid-cols-4 gap-1 rounded-md bg-zinc-100 p-0.5">
@@ -146,7 +151,8 @@ export function TicketDrawer({ ticketId, onClose, onChanged }: { ticketId: numbe
                     <button
                       key={s}
                       onClick={() => void setStatus(s)}
-                      disabled={busy != null}
+                      disabled={busy != null || locked}
+                      title={locked ? OPS_LOCK_TEXT : undefined}
                       className={cn("rounded px-1 py-1 text-[11px] font-medium", t.status === s ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-600 hover:text-zinc-900")}
                     >
                       {STATUS_LABEL[s]}
@@ -217,7 +223,16 @@ export function TicketDrawer({ ticketId, onClose, onChanged }: { ticketId: numbe
           )}
         </div>
 
-        {t && (
+        {t && locked && (
+          <div className="flex items-center gap-2 border-t border-zinc-100 px-4 py-3">
+            <Link href="/operations" className="flex-1">
+              <Button className="w-full">
+                <Wrench className="h-4 w-4" /> See it on the Operations page
+              </Button>
+            </Link>
+          </div>
+        )}
+        {t && !locked && (
           <div className="flex items-center gap-2 border-t border-zinc-100 px-4 py-3">
             <Link href={`/tickets/${t.id}#reply`} className="flex-1">
               <Button variant="primary" className="w-full">
@@ -232,6 +247,21 @@ export function TicketDrawer({ ticketId, onClose, onChanged }: { ticketId: numbe
           </div>
         )}
       </aside>
+    </div>
+  );
+}
+
+/** Shown on tickets handed to the Operations team (a bug several customers reported). */
+export function OpsNotice({ locked, incidentId }: { locked: boolean; incidentId: number | null }) {
+  return (
+    <div className={cn("flex gap-2 rounded-md border px-3 py-2 text-xs", locked ? "border-amber-200 bg-amber-50 text-amber-900" : "border-green-200 bg-green-50 text-green-900")}>
+      {locked ? <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+      <div>
+        <div className="font-semibold">With Operations{incidentId ? ` · INC-${incidentId}` : ""}</div>
+        <div className="mt-0.5">
+          {locked ? "Several customers reported this bug, so the Operations team owns it. You can read it; only Operations can reply, move or resolve it." : "Your team owns this ticket. Reply to all affected customers at once from the Operations page."}
+        </div>
+      </div>
     </div>
   );
 }

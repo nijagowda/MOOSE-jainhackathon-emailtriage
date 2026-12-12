@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ChevronRight, KanbanSquare, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, KanbanSquare, Lock, SlidersHorizontal } from "lucide-react";
+import { OPS_LOCK_TEXT, lockedFor, useTeam } from "@/lib/team";
 import { Button, EmptyState, ErrorBanner, Input, PageHeader, Select, Skeleton } from "@/components/ui";
 import { PriorityBadge } from "@/components/badges";
 import { TicketDrawer } from "@/components/ticket-drawer";
@@ -54,6 +55,7 @@ function subscribeTips(cb: () => void) {
 export default function BoardPage() {
   const { data, error, loading, reload, setData } = useApi<{ serverNow: number; tickets: TicketCard[] }>("/api/tickets", 10_000);
   const nowMs = useServerClock(data?.serverNow);
+  const { role } = useTeam();
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   const [sent, setSent] = useState("");
@@ -95,6 +97,10 @@ export default function BoardPage() {
   async function move(id: number, to: Status) {
     const t = data?.tickets.find((x) => x.id === id);
     if (!t || t.status === to) return;
+    if (lockedFor(role, t.department)) {
+      toast.error("Only the Operations team can move this ticket", { description: OPS_LOCK_TEXT });
+      return;
+    }
     const prev = data!;
     setData({ ...prev, tickets: prev.tickets.map((x) => (x.id === id ? { ...x, status: to, resolvedAt: to === "resolved" ? nowMs : null } : x)) });
     try {
@@ -308,7 +314,7 @@ export default function BoardPage() {
                 <div className="thin-scroll flex-1 space-y-2 overflow-y-auto px-2 pb-2" style={{ maxHeight: "72vh" }}>
                   {items.length === 0 && <div className="rounded-md border border-dashed border-zinc-300 px-3 py-6 text-center text-[11px] text-zinc-400">{filtersActive ? "No matching tickets here" : "No tickets here yet. Move one here when it gets to this stage."}</div>}
                   {items.map((t) => (
-                    <TicketCardView key={t.id} t={t} nowMs={nowMs} dragging={dragId === t.id} onDragStart={() => setDragId(t.id)} onDragEnd={() => setDragId(null)} onMove={move} onOpen={() => setOpenId(t.id)} />
+                    <TicketCardView key={t.id} t={t} nowMs={nowMs} locked={lockedFor(role, t.department)} dragging={dragId === t.id} onDragStart={() => setDragId(t.id)} onDragEnd={() => setDragId(null)} onMove={move} onOpen={() => setOpenId(t.id)} />
                   ))}
                 </div>
               </section>
@@ -332,25 +338,26 @@ function deadlineText(t: TicketCard, nowMs: number) {
   return { text: `Reply due in ${fmtDuration(left)}`, cls: "text-zinc-500" };
 }
 
-function TicketCardView({ t, nowMs, dragging, onDragStart, onDragEnd, onMove, onOpen }: { t: TicketCard; nowMs: number; dragging: boolean; onDragStart: () => void; onDragEnd: () => void; onMove: (id: number, to: Status) => void; onOpen: () => void }) {
+function TicketCardView({ t, nowMs, locked, dragging, onDragStart, onDragEnd, onMove, onOpen }: { t: TicketCard; nowMs: number; locked: boolean; dragging: boolean; onDragStart: () => void; onDragEnd: () => void; onMove: (id: number, to: Status) => void; onOpen: () => void }) {
   const next = STATUSES[STATUSES.indexOf(t.status) + 1] as Status | undefined;
   const state = liveSlaState(t, nowMs);
   const due = deadlineText(t, nowMs);
   const notes = [
     t.followUpCount > 0 && `Wrote ${t.followUpCount === 1 ? "again" : `${t.followUpCount} more times`}`,
     t.sentiment === "negative" && "Upset",
-    t.incidentId != null && "Possible outage",
+    t.incidentId != null && t.department !== "operations" && "Possible outage",
   ].filter(Boolean) as string[];
   return (
     <article
-      draggable
+      draggable={!locked}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = "move";
         onDragStart();
       }}
       onDragEnd={onDragEnd}
       className={cn(
-        "group cursor-grab rounded-md border bg-white shadow-[0_1px_0_rgba(0,0,0,0.03)] active:cursor-grabbing",
+        "group rounded-md border bg-white shadow-[0_1px_0_rgba(0,0,0,0.03)]",
+        locked ? "cursor-default" : "cursor-grab active:cursor-grabbing",
         dragging && "opacity-40",
         t.status !== "resolved" && state === "breached" ? "border-zinc-200 border-l-[3px] border-l-red-600" : t.status !== "resolved" && state === "at_risk" ? "border-zinc-200 border-l-[3px] border-l-amber-500" : "border-zinc-200",
       )}
@@ -362,8 +369,13 @@ function TicketCardView({ t, nowMs, dragging, onDragStart, onDragEnd, onMove, on
         </span>
         <span className="mt-1 block text-[13px] font-medium leading-snug text-zinc-900 group-hover:underline">{t.title}</span>
         <span className="mt-0.5 block truncate text-[12px] text-zinc-500">{t.customerName ?? t.customerEmail}</span>
-        {notes.length > 0 && (
+        {(notes.length > 0 || t.department === "operations") && (
           <span className="mt-1.5 flex flex-wrap gap-1">
+            {t.department === "operations" && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-green-50 px-1.5 py-0.5 text-[11px] font-medium text-green-800" title={locked ? OPS_LOCK_TEXT : "Several customers reported this bug: your team owns it."}>
+                {locked && <Lock className="h-2.5 w-2.5" />} With Operations
+              </span>
+            )}
             {notes.map((n) => (
               <span key={n} className={cn("rounded px-1.5 py-0.5 text-[11px]", n === "Possible outage" ? "bg-red-50 text-red-700" : "bg-[#F3F4F6] text-zinc-700")}>
                 {n}
@@ -374,7 +386,7 @@ function TicketCardView({ t, nowMs, dragging, onDragStart, onDragEnd, onMove, on
       </button>
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-t border-zinc-100 px-3 py-1.5">
         <span className={cn("whitespace-nowrap text-[11px] font-medium tabular", due.cls)}>{due.text}</span>
-        {next && (
+        {next && !locked && (
           <Button size="sm" variant="ghost" className="-mr-1.5 ml-auto h-6 whitespace-nowrap px-1.5 text-[11px] text-green-800" onClick={() => onMove(t.id, next)} title={`Move this ticket to ${STATUS_LABEL[next]}`}>
             {STATUS_LABEL[next]} <ChevronRight className="h-3 w-3" />
           </Button>

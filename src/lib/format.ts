@@ -22,6 +22,7 @@ export const DEPARTMENT_LABEL: Record<string, string> = {
   finance: "Finance",
   support: "Customer Support",
   senior_review: "Senior Review",
+  operations: "Operations",
 };
 export const SLA_LABEL: Record<SlaState, string> = {
   on_track: "On track",

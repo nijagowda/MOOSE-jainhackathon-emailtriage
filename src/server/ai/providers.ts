@@ -153,16 +153,42 @@ export async function callJson(
 }
 
 /** Gemini embeddings (batch). Returns null when not configured; throws on API failure. */
+const embedBreaker = globalThis as unknown as { __embedPausedUntil?: number; __embedPauseReason?: string };
+const EMBED_PAUSE_MS = 10 * 60_000;
+
 export async function geminiEmbed(texts: string[], timeoutMs: number): Promise<{ model: string; vectors: number[][] } | null> {
   const c = aiConfig();
   if (c.disabled || !c.gemini.key || texts.length === 0) return null;
+  // Circuit breaker: once the embedding quota is exhausted, skip the call for a while instead of
+  // waiting on it for every batch. Similarity then uses the built-in word-based method.
+  if ((embedBreaker.__embedPausedUntil ?? 0) > Date.now()) {
+    throw new AiError(`embeddings paused after a quota error (${embedBreaker.__embedPauseReason ?? "429"})`, "gemini-embed", 429);
+  }
   const model = c.gemini.embedModel;
-  const json = (await fetchJson(
+  let json: { embeddings?: Array<{ values?: number[] }> };
+  try {
+    json = (await embedRequest(model, c.gemini.key, texts, Math.min(timeoutMs, 8000))) as typeof json;
+  } catch (e) {
+    if (e instanceof AiError && e.status === 429) {
+      embedBreaker.__embedPausedUntil = Date.now() + EMBED_PAUSE_MS;
+      embedBreaker.__embedPauseReason = /quota/i.test(e.message) ? "quota exceeded" : "rate limited";
+    }
+    throw e;
+  }
+  const vectors = (json.embeddings ?? []).map((e) => e.values ?? []);
+  if (vectors.length !== texts.length || vectors.some((v) => v.length === 0)) {
+    throw new AiError("gemini-embed returned an unexpected number of vectors", "gemini-embed");
+  }
+  return { model, vectors };
+}
+
+function embedRequest(model: string, key: string, texts: string[], timeoutMs: number) {
+  return fetchJson(
     "gemini-embed",
     `${GEMINI_BASE}/models/${encodeURIComponent(model)}:batchEmbedContents`,
     {
       method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": c.gemini.key },
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
         requests: texts.map((t) => ({
           model: `models/${model}`,
@@ -172,12 +198,9 @@ export async function geminiEmbed(texts: string[], timeoutMs: number): Promise<{
       }),
     },
     timeoutMs,
-  )) as { embeddings?: Array<{ values?: number[] }> };
-  const vectors = (json.embeddings ?? []).map((e) => e.values ?? []);
-  if (vectors.length !== texts.length || vectors.some((v) => v.length === 0)) {
-    throw new AiError("gemini-embed returned an unexpected number of vectors", "gemini-embed");
-  }
-  return { model, vectors };
+    0,
+    false,
+  );
 }
 
 /** Lightweight reachability check used by the Settings page. */

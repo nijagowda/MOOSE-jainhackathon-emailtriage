@@ -23,7 +23,7 @@ async function post(url: string, body?: unknown): Promise<{ ok: boolean; error?:
 }
 
 /** Only allow redirects back into this app. */
-const safeNext = (n?: string) => (n && n.startsWith("/") && !n.startsWith("//") ? n : "/dashboard");
+const safeNext = (n?: string) => (n && n.startsWith("/") && !n.startsWith("//") ? n : "/mission");
 
 function Field({ id, label, hint, error, ...input }: { id: string; label: string; hint?: string; error?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
@@ -164,7 +164,7 @@ export function RegisterForm() {
           setError(null);
           const r = await post("/api/auth/register", { companyName: f.get("companyName"), name: f.get("name"), email: f.get("email"), password: f.get("password") });
           if (r.ok) {
-            router.replace("/dashboard");
+            router.replace("/mission");
             router.refresh();
             return;
           }

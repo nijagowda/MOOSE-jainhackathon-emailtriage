@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertCircle, ClipboardPaste, FileUp, GitMerge, Inbox, Loader2, RefreshCw, ShieldAlert, X } from "lucide-react";
+import { AlertCircle, ClipboardPaste, Code2, EyeOff, FileUp, GitMerge, Inbox, Loader2, RefreshCw, ShieldAlert, X } from "lucide-react";
 import { Button, Card, Dialog, EmptyState, ErrorBanner, Input, Label, PageHeader, Select, Skeleton, Textarea } from "@/components/ui";
 import { Tag } from "@/components/badges";
 import { api, useApi } from "@/lib/api";
@@ -475,6 +475,9 @@ function PasteDialog({ open, onClose, onDone }: { open: boolean; onClose: () => 
 
 interface EmailDetail {
   body: string;
+  bodyFormat: "text" | "html";
+  bodyHtml: string | null;
+  hiddenText: string | null;
   messageId: string | null;
   inReplyTo: string | null;
   analysis: null | { reasoning: string; reasoningTags: string[]; urgencyExplanation: string[]; requestedAction: string | null; aiError: string | null; categorySource: string };
@@ -493,6 +496,28 @@ function EmailDetailDialog({ email, onClose }: { email: EmailItem | null; onClos
           From {email.fromName} &lt;{email.fromEmail}&gt; · {new Date(email.receivedAt).toLocaleString()}
         </div>
         <pre className="whitespace-pre-wrap rounded-md border border-zinc-200 bg-zinc-50 p-3 font-sans text-[13px] text-zinc-800">{data?.body ?? email.preview}</pre>
+        {data?.bodyFormat === "html" && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+              <Code2 className="h-3.5 w-3.5" /> This email arrived as HTML. ResolveIQ converted it to plain text before reading it.
+            </div>
+            {data.hiddenText && (
+              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-900">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <EyeOff className="h-3.5 w-3.5" /> Hidden text was removed before analysis
+                </div>
+                <p className="mt-0.5 text-amber-800">The sender hid this text so a person reading the email wouldn&apos;t see it. The AI never read it either.</p>
+                <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded border border-amber-200 bg-white p-2 font-sans text-[12px] text-zinc-700">{data.hiddenText}</pre>
+              </div>
+            )}
+            {data.bodyHtml && (
+              <details className="text-[12px]">
+                <summary className="cursor-pointer text-zinc-600 hover:text-zinc-900">View the original HTML source</summary>
+                <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md border border-zinc-200 bg-zinc-50 p-2 font-mono text-[11px] text-zinc-600">{data.bodyHtml}</pre>
+              </details>
+            )}
+          </div>
+        )}
         {email.analysis && (
           <div className="rounded-md border border-zinc-200 p-3">
             <div className="text-[12px] font-semibold text-zinc-900">What ResolveIQ understood</div>

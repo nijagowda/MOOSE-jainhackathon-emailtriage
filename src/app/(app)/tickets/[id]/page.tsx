@@ -9,6 +9,8 @@ import { CategoryBadge, PriorityBadge, SentimentTag, StatusBadge, Tag } from "@/
 import { SlaBar, SlaCountdown } from "@/components/sla";
 import { api, useApi, useServerClock } from "@/lib/api";
 import { notifyDataChanged } from "@/lib/ops";
+import { OPS_LOCK_TEXT, lockedFor, useTeam } from "@/lib/team";
+import { OpsNotice } from "@/components/ticket-drawer";
 import { DEPARTMENT_LABEL, STATUSES, STATUS_LABEL, cn, fmtDateTime, fmtRelative, type Category, type Status, type Urgency } from "@/lib/format";
 
 interface Analysis {
@@ -74,6 +76,7 @@ interface Detail {
   };
   customer: { id: number; name: string | null; email: string };
   thread: ThreadEmail[];
+  sent: Array<{ id: number; toEmail: string; subject: string; body: string; kind: string; sentBy: string; sentVia?: string | null; createdAt: number }>;
   drafts: Array<{ id: number; body: string; source: string; provider: string | null; warnings: string[]; version: number; createdAt: number }>;
   activity: Array<{ id: number; type: string; actor: string; message: string; createdAt: number }>;
   incident: null | { id: number; title: string; summary: string; severity: Urgency; suggestedInvestigation: string; relatedTickets: Array<{ id: number; label: string; title: string }> };
@@ -87,6 +90,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
   const { data, error, loading, reload } = useApi<Detail>(`/api/tickets/${id}`, 15_000);
   const nowMs = useServerClock(data?.serverNow);
   const [busy, setBusy] = useState<string | null>(null);
+  const { role } = useTeam();
 
   if (loading && !data)
     return (
@@ -98,6 +102,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
   if (error && !data) return <ErrorBanner message={error} onRetry={reload} />;
   if (!data) return null;
   const t = data.ticket;
+  const locked = lockedFor(role, t.department);
 
   async function setStatus(to: Status) {
     setBusy(to);
@@ -137,7 +142,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {STATUSES.filter((s) => s !== t.status).map((s) => (
+          {!locked && STATUSES.filter((s) => s !== t.status).map((s) => (
             <Button key={s} size="sm" variant={s === "resolved" ? "primary" : "secondary"} loading={busy === s} onClick={() => setStatus(s)}>
               {s === "resolved" && <CheckCircle2 className="h-3.5 w-3.5" />}
               {t.status === "resolved" && s !== "resolved" ? `Reopen → ${STATUS_LABEL[s]}` : STATUS_LABEL[s]}
@@ -146,6 +151,11 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
         </div>
       </div>
 
+      {t.department === "operations" && (
+        <div className="mb-4" title={locked ? OPS_LOCK_TEXT : undefined}>
+          <OpsNotice locked={locked} incidentId={data.incident?.id ?? null} />
+        </div>
+      )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           <Card>
@@ -162,7 +172,26 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
             </ol>
           </Card>
 
-          <ReplyEditor ticketId={t.id} drafts={data.drafts} onSaved={reload} />
+          {data.sent.length > 0 && (
+            <Card>
+              <CardHeader title={`Replies sent (${data.sent.length})`} subtitle="Sending is simulated in this prototype: messages are stored here instead of being emailed." />
+              <ol className="divide-y divide-zinc-100">
+                {data.sent.map((m) => (
+                  <li key={m.id} className="px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-zinc-500">
+                      <span className={cn("rounded px-1.5 py-0.5 font-medium", m.sentBy === "autopilot" ? "bg-green-50 text-green-800" : "bg-zinc-100 text-zinc-700")}>{m.sentBy === "autopilot" ? "Autopilot" : m.sentBy === "operations" ? "Operations" : "Support"}</span>
+                      {m.sentVia && <span className="rounded bg-violet-50 px-1.5 py-0.5 font-medium text-violet-800">via AI agent {m.sentVia}</span>}
+                      <span>to {m.toEmail}</span>
+                      <span>· {fmtDateTime(m.createdAt)}</span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-line text-[13px] leading-relaxed text-zinc-700">{m.body}</p>
+                  </li>
+                ))}
+              </ol>
+            </Card>
+          )}
+
+          <ReplyEditor ticketId={t.id} drafts={data.drafts} onSaved={reload} locked={locked} resolved={t.status === "resolved"} />
         </div>
 
         <aside className="space-y-4">
@@ -375,10 +404,10 @@ function ThreadItem({ e, index, nowMs }: { e: ThreadEmail; index: number; nowMs:
   );
 }
 
-function ReplyEditor({ ticketId, drafts, onSaved }: { ticketId: number; drafts: Detail["drafts"]; onSaved: () => Promise<void> }) {
+function ReplyEditor({ ticketId, drafts, onSaved, locked, resolved }: { ticketId: number; drafts: Detail["drafts"]; onSaved: () => Promise<void>; locked: boolean; resolved: boolean }) {
   const latest = drafts[0];
   const [text, setText] = useState(latest?.body ?? "");
-  const [busy, setBusy] = useState<"gen" | "save" | null>(null);
+  const [busy, setBusy] = useState<"gen" | "save" | "send" | "sendclose" | null>(null);
   useEffect(() => setText(latest?.body ?? ""), [latest?.id, latest?.body]);
   const dirty = text.trim() !== (latest?.body ?? "").trim();
 
@@ -409,6 +438,20 @@ function ReplyEditor({ ticketId, drafts, onSaved }: { ticketId: number; drafts: 
     }
   }
 
+  async function send(resolve: boolean) {
+    setBusy(resolve ? "sendclose" : "send");
+    try {
+      await api(`/api/tickets/${ticketId}/send`, { method: "POST", json: { body: text, resolve } });
+      toast.success(resolve ? "Reply sent and ticket resolved" : "Reply sent", { description: "Simulated send: the message is stored under Replies sent." });
+      notifyDataChanged();
+      await onSaved();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
@@ -428,10 +471,10 @@ function ReplyEditor({ ticketId, drafts, onSaved }: { ticketId: number; drafts: 
     <Card>
       <div id="reply" className="scroll-mt-4" />
       <CardHeader
-        title="Reply draft"
-        subtitle="Grounded in the whole thread. Never sent automatically — an agent reviews and edits it."
+        title="Reply"
+        subtitle="Write it yourself or let the AI draft it from the whole thread, then send."
         action={
-          <Button size="sm" variant="secondary" loading={busy === "gen"} onClick={generate}>
+          <Button size="sm" variant="secondary" loading={busy === "gen"} onClick={generate} disabled={locked}>
             <Wand2 className="h-3.5 w-3.5" /> {latest ? "Regenerate" : "Generate draft"}
           </Button>
         }
@@ -447,7 +490,7 @@ function ReplyEditor({ ticketId, drafts, onSaved }: { ticketId: number; drafts: 
             ⚠ {w}
           </div>
         ))}
-        <Textarea rows={9} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} placeholder="Generate a draft or write a reply…" />
+        <Textarea rows={9} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} readOnly={locked} placeholder={locked ? "Only the Operations team can write the reply for this ticket." : "Generate a draft or write a reply…"} />
         <div className="flex items-center justify-end gap-2">
           <span className="mr-auto text-[11px] text-zinc-400">
             {drafts.length > 1 ? `${drafts.length} versions saved · ` : ""}
@@ -456,9 +499,17 @@ function ReplyEditor({ ticketId, drafts, onSaved }: { ticketId: number; drafts: 
           <Button size="sm" variant="secondary" disabled={!text.trim()} onClick={() => void copy()}>
             <Copy className="h-3.5 w-3.5" /> Copy
           </Button>
-          <Button size="sm" variant="primary" disabled={!text.trim() || !dirty} loading={busy === "save"} onClick={save}>
+          <Button size="sm" variant="secondary" disabled={locked || !text.trim() || !dirty} loading={busy === "save"} onClick={save}>
             Save draft
           </Button>
+          <Button size="sm" variant="secondary" disabled={locked || text.trim().length < 5 || busy != null} loading={busy === "send"} onClick={() => void send(false)}>
+            Send
+          </Button>
+          {!resolved && (
+            <Button size="sm" variant="primary" disabled={locked || text.trim().length < 5 || busy != null} loading={busy === "sendclose"} onClick={() => void send(true)}>
+              Send and resolve
+            </Button>
+          )}
         </div>
       </div>
     </Card>

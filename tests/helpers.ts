@@ -3,6 +3,8 @@ import { ingestEmails } from "@/server/services/ingest";
 import { kickProcessing } from "@/server/services/pipeline";
 import * as s from "@/server/db/schema";
 import { eq } from "drizzle-orm";
+import { updateSettings } from "@/server/services/settings";
+import { DEFAULT_SETTINGS } from "@/server/services/settings-defaults";
 
 /** Fresh in-memory database per test. AI providers are off unless a test sets keys + mocks fetch. */
 export function freshDb() {
@@ -10,7 +12,10 @@ export function freshDb() {
   process.env.DATABASE_PATH = ":memory:";
   delete process.env.GEMINI_API_KEY;
   delete process.env.GROQ_API_KEY;
-  return getDb();
+  const db = getDb();
+  // Existing tests describe triage on its own; autopilot has its own test file and switches itself on there.
+  updateSettings({ autopilot: { ...DEFAULT_SETTINGS.autopilot, enabled: false } });
+  return db;
 }
 
 const H = 3_600_000;

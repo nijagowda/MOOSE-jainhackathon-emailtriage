@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DEMO_COMPANY_ID } from "../tenant";
+import type { TeamRole } from "../tenant";
 
 /**
  * Accounts live in their own small database, separate from every company's workspace data:
@@ -17,6 +18,8 @@ export interface Account {
   companyId: string;
   companyName: string;
   isDemo: boolean;
+  /** Team this login session is working as (switchable in the sidebar). */
+  role: TeamRole;
 }
 
 const SESSION_DAYS = 7;
@@ -64,7 +67,24 @@ function db(): Database.Database {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+    CREATE TABLE IF NOT EXISTS api_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      prefix TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at INTEGER NOT NULL,
+      last_used_at INTEGER,
+      calls INTEGER NOT NULL DEFAULT 0,
+      revoked_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS api_keys_company ON api_keys(company_id);
   `);
+  const cols = d.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === "role")) d.exec("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'support'");
   h.db = d;
   h.path = file;
   return d;
@@ -125,7 +145,7 @@ export function registerCompany(input: { companyName: string; name: string; emai
     const r = d.prepare("INSERT INTO users (company_id, name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)").run(companyId, input.name.trim(), email, hashPassword(input.password), now);
     return Number(r.lastInsertRowid);
   })();
-  return { userId, userName: input.name.trim(), email, companyId, companyName: input.companyName.trim(), isDemo: false };
+  return { userId, userName: input.name.trim(), email, companyId, companyName: input.companyName.trim(), isDemo: false, role: "support" };
 }
 
 export function checkLogin(emailRaw: string, password: string): Account | null {
@@ -134,7 +154,7 @@ export function checkLogin(emailRaw: string, password: string): Account | null {
     .get(normEmail(emailRaw)) as { id: number; name: string; email: string; password_hash: string | null; company_id: string; company_name: string } | undefined;
   const okPw = verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
   if (!row || !okPw) return null;
-  return { userId: row.id, userName: row.name, email: row.email, companyId: row.company_id, companyName: row.company_name, isDemo: row.company_id === DEMO_COMPANY_ID };
+  return { userId: row.id, userName: row.name, email: row.email, companyId: row.company_id, companyName: row.company_name, isDemo: row.company_id === DEMO_COMPANY_ID, role: "support" };
 }
 
 /** The shared demo workspace and its (password-less) user, created on first use. */
@@ -144,7 +164,7 @@ export function demoAccount(): Account {
   d.prepare("INSERT OR IGNORE INTO companies (id, name, created_at) VALUES (?, 'Demo Company', ?)").run(DEMO_COMPANY_ID, now);
   d.prepare("INSERT OR IGNORE INTO users (company_id, name, email, password_hash, role, created_at) VALUES (?, 'Demo agent', 'demo@resolveiq.local', NULL, 'admin', ?)").run(DEMO_COMPANY_ID, now);
   const u = d.prepare("SELECT id FROM users WHERE email = 'demo@resolveiq.local'").get() as { id: number };
-  return { userId: u.id, userName: "Demo agent", email: "demo@resolveiq.local", companyId: DEMO_COMPANY_ID, companyName: "Demo Company", isDemo: true };
+  return { userId: u.id, userName: "Demo agent", email: "demo@resolveiq.local", companyId: DEMO_COMPANY_ID, companyName: "Demo Company", isDemo: true, role: "support" };
 }
 
 // ---------- sessions ----------
@@ -164,15 +184,105 @@ export function accountForSession(token: string | undefined | null): Account | n
   if (!token || token.length > 200) return null;
   const row = db()
     .prepare(
-      `SELECT u.id, u.name, u.email, c.id AS company_id, c.name AS company_name, s.expires_at
+      `SELECT u.id, u.name, u.email, c.id AS company_id, c.name AS company_name, s.expires_at, s.role
        FROM sessions s JOIN users u ON u.id = s.user_id JOIN companies c ON c.id = u.company_id
        WHERE s.token_hash = ?`,
     )
-    .get(tokenHash(token)) as { id: number; name: string; email: string; company_id: string; company_name: string; expires_at: number } | undefined;
+    .get(tokenHash(token)) as { id: number; name: string; email: string; company_id: string; company_name: string; expires_at: number; role: string } | undefined;
   if (!row || row.expires_at < Date.now()) return null;
-  return { userId: row.id, userName: row.name, email: row.email, companyId: row.company_id, companyName: row.company_name, isDemo: row.company_id === DEMO_COMPANY_ID };
+  const role: TeamRole = row.role === "operations" ? "operations" : "support";
+  return { userId: row.id, userName: row.name, email: row.email, companyId: row.company_id, companyName: row.company_name, isDemo: row.company_id === DEMO_COMPANY_ID, role };
+}
+
+/** Switches the team this session works as. Stored per login session, so people sharing the demo don't affect each other. */
+export function setSessionRole(token: string | undefined | null, role: TeamRole): boolean {
+  if (!token) return false;
+  return db().prepare("UPDATE sessions SET role = ? WHERE token_hash = ? AND expires_at >= ?").run(role, tokenHash(token), Date.now()).changes > 0;
 }
 
 export function deleteSession(token: string | undefined | null) {
   if (token) db().prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash(token));
+}
+
+// ---------- API keys for AI agents (MCP) ----------
+
+/**
+ * A key lets one AI agent (Claude Code, Cursor, ...) work in one company's workspace as one team.
+ * "read" keys can only look; "act" keys can also approve, decline, reply and add emails.
+ * The key itself is shown once; only its SHA-256 hash is stored.
+ */
+export const API_KEY_SCOPES = ["read", "act"] as const;
+export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
+
+export interface ApiKeyInfo {
+  id: number;
+  name: string;
+  prefix: string;
+  role: TeamRole;
+  scope: ApiKeyScope;
+  createdAt: number;
+  lastUsedAt: number | null;
+  /** seconds since the key was last used (null = never), computed on the server so pages stay pure */
+  idleSeconds: number | null;
+  calls: number;
+}
+
+export interface ApiKeyAuth {
+  keyId: number;
+  name: string;
+  companyId: string;
+  role: TeamRole;
+  scope: ApiKeyScope;
+}
+
+type KeyRow = { id: number; company_id: string; name: string; prefix: string; role: string; scope: string; created_at: number; last_used_at: number | null; calls: number };
+const toInfo = (r: KeyRow): ApiKeyInfo => ({
+  id: r.id,
+  name: r.name,
+  prefix: r.prefix,
+  role: r.role === "operations" ? "operations" : "support",
+  scope: r.scope === "act" ? "act" : "read",
+  createdAt: r.created_at,
+  lastUsedAt: r.last_used_at,
+  idleSeconds: r.last_used_at == null ? null : Math.max(0, Math.round((Date.now() - r.last_used_at) / 1000)),
+  calls: r.calls,
+});
+
+export function createApiKey(companyId: string, userId: number | null, input: { name: string; role: TeamRole; scope: ApiKeyScope }): { key: string; info: ApiKeyInfo } {
+  const d = db();
+  const active = d.prepare("SELECT COUNT(*) AS n FROM api_keys WHERE company_id = ? AND revoked_at IS NULL").get(companyId) as { n: number };
+  if (active.n >= 20) throw new AuthError("This workspace already has 20 active keys. Revoke one first.", 409);
+  const key = `riq_${crypto.randomBytes(32).toString("base64url")}`;
+  const prefix = key.slice(0, 10);
+  const nowMs = Date.now();
+  const r = d
+    .prepare("INSERT INTO api_keys (company_id, name, prefix, key_hash, role, scope, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(companyId, input.name.trim(), prefix, tokenHash(key), input.role, input.scope, userId, nowMs);
+  const row = d.prepare("SELECT * FROM api_keys WHERE id = ?").get(Number(r.lastInsertRowid)) as KeyRow;
+  return { key, info: toInfo(row) };
+}
+
+export function listApiKeys(companyId: string): ApiKeyInfo[] {
+  return (db().prepare("SELECT * FROM api_keys WHERE company_id = ? AND revoked_at IS NULL ORDER BY created_at DESC, id DESC").all(companyId) as KeyRow[]).map(toInfo);
+}
+
+export function revokeApiKey(companyId: string, id: number): boolean {
+  return db().prepare("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND company_id = ? AND revoked_at IS NULL").run(Date.now(), id, companyId).changes > 0;
+}
+
+/** Checks a bearer key and records its use. Returns null for unknown or revoked keys. */
+export function authenticateApiKey(key: string | null | undefined): ApiKeyAuth | null {
+  if (!key || !key.startsWith("riq_") || key.length > 200) return null;
+  const d = db();
+  const row = d.prepare("SELECT * FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL").get(tokenHash(key)) as KeyRow | undefined;
+  if (!row) return null;
+  d.prepare("UPDATE api_keys SET last_used_at = ?, calls = calls + 1 WHERE id = ?").run(Date.now(), row.id);
+  const info = toInfo(row);
+  return { keyId: row.id, name: row.name, companyId: row.company_id, role: info.role, scope: info.scope };
+}
+
+/** Most recent use of any key in this workspace (Mission Control shows "agent connected"). */
+export function lastAgentActivity(companyId: string): { name: string; at: number; live: boolean } | null {
+  const row = db().prepare("SELECT name, last_used_at FROM api_keys WHERE company_id = ? AND revoked_at IS NULL AND last_used_at IS NOT NULL ORDER BY last_used_at DESC LIMIT 1").get(companyId) as { name: string; last_used_at: number } | undefined;
+  return row ? { name: row.name, at: row.last_used_at, live: Date.now() - row.last_used_at < 10 * 60_000 } : null;
 }

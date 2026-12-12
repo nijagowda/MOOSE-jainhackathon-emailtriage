@@ -1,5 +1,6 @@
 import { getDb } from "../db/client";
 import { DEV_SET } from "../data/dev-set";
+import { HTML_SAMPLES } from "../data/html-samples";
 import type { LabeledEmail } from "../data/types";
 import { now } from "./clock";
 import { ingestEmails } from "./ingest";
@@ -19,14 +20,16 @@ export function toInbound(set: LabeledEmail[], nowMs: number) {
 }
 
 export function loadSampleInbox() {
-  return ingestEmails(toInbound(DEV_SET, now()), "sample");
+  const t = now();
+  const html = HTML_SAMPLES.map((m) => ({ ...m, received_at: new Date(t - m.minutes_ago * 60_000).toISOString() }));
+  return ingestEmails([...toInbound(DEV_SET, t), ...html], "sample");
 }
 
 /** Wipes all operational data (keeps SLA policies and settings) and resets the demo clock. */
 export function resetData() {
   const db = getDb();
   db.$client.exec(`
-    DELETE FROM activity_logs; DELETE FROM reply_drafts; DELETE FROM thread_matches; DELETE FROM embeddings;
+    DELETE FROM outbox_messages; DELETE FROM autopilot_actions; DELETE FROM orders; DELETE FROM ops_updates; DELETE FROM activity_logs; DELETE FROM reply_drafts; DELETE FROM thread_matches; DELETE FROM embeddings;
     DELETE FROM email_identifiers; DELETE FROM email_analyses; DELETE FROM duplicate_suppressions;
     UPDATE emails SET ticket_id = NULL; DELETE FROM tickets; DELETE FROM emails; DELETE FROM incidents; DELETE FROM customers;
   `);

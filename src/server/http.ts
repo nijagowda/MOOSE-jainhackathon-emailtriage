@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { accountFromRequest } from "./auth/session";
 import { AuthError } from "./auth/store";
-import { runAsTenant } from "./tenant";
+import { ForbiddenError, runAsTenant } from "./tenant";
 
 /** Uniform API envelope: { ok: true, data } | { ok: false, error, details? } */
 export function ok<T>(data: T, status = 200) {
@@ -16,6 +16,7 @@ export function fail(error: string, status = 400, details?: unknown) {
 function toResponse(e: unknown) {
   if (e instanceof ZodError) return fail("Validation failed", 400, e.issues.map((i) => `${i.path.join(".")}: ${i.message}`));
   if (e instanceof AuthError) return fail(e.message, e.status);
+  if (e instanceof ForbiddenError) return fail(e.message, 403);
   const msg = (e as Error).message ?? "Unknown error";
   if (/not found/i.test(msg)) return fail(msg, 404);
   if (/^Refused|not awaiting|Invalid status/i.test(msg)) return fail(msg, 409);
@@ -33,7 +34,7 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
     const account = req instanceof Request ? accountFromRequest(req) : null;
     if (!account) return fail("Please log in to continue.", 401);
     try {
-      return await runAsTenant(account.companyId, () => fn(...args));
+      return await runAsTenant(account.companyId, () => fn(...args), account.role);
     } catch (e) {
       return toResponse(e);
     }

@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowRight, CheckCircle2, ChevronRight, Compass, Inbox, KanbanSquare, Radar, Sparkles, Upload } from "lucide-react";
+import { ArrowRight, CheckCircle2, ChevronRight, Compass, Inbox, KanbanSquare, Radar, Sparkles, Upload, Wrench } from "lucide-react";
+import { OpsUpdatesList, type OpsUpdate } from "@/components/ops-updates";
 import { Card, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { TicketDrawer } from "@/components/ticket-drawer";
 import { useApi, useServerClock } from "@/lib/api";
@@ -120,7 +121,7 @@ export default function DashboardPage() {
             >
               <Inbox className="h-5 w-5 text-green-800" />
               <div className="mt-2 text-[13px] font-semibold text-zinc-900">{loadingSample ? "Loading…" : "Load sample inbox"}</div>
-              <div className="mt-0.5 text-xs text-zinc-500">101 realistic emails with follow-ups, duplicates, an outage and SLA breaches.</div>
+              <div className="mt-0.5 text-xs text-zinc-500">104 realistic emails (3 in HTML) with follow-ups, duplicates, an outage and SLA breaches.</div>
             </button>
             <Link href="/inbox" className="rounded-lg border border-zinc-200 p-4 hover:border-zinc-300">
               <Upload className="h-5 w-5 text-zinc-600" />
@@ -142,19 +143,21 @@ export default function DashboardPage() {
             <DoNext tickets={tk.data?.tickets ?? []} nowMs={nowMs} onOpen={setOpenId} />
 
             {m.incidents.map((i) => (
-              <Link key={i.id} href={`/tickets/${i.tickets[0]?.id ?? ""}`} className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50/40 px-4 py-3 hover:border-red-300">
+              <Link key={i.id} href="/operations" className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50/40 px-4 py-3 hover:border-red-300">
                 <Radar className="mt-0.5 h-5 w-5 shrink-0 text-red-700" aria-hidden />
                 <span className="min-w-0 flex-1">
                   <span className="block text-[14px] font-semibold text-zinc-900">
                     Possible outage: {i.affectedCustomers} different customers report the same problem
                   </span>
                   <span className="mt-0.5 block text-[13px] text-zinc-600">
-                    “{i.title.replace(/^Possible incident:\s*/i, "")}”. Each customer keeps their own ticket; they are linked so one fix can answer everyone. First reported {fmtRelative(i.firstReportedAt, m.serverNow)}.
+                    “{i.title.replace(/^Possible incident:\s*/i, "")}”. Sent to the Operations team: they fix the cause and reply to all {i.affectedCustomers} customers at once. First reported {fmtRelative(i.firstReportedAt, m.serverNow)}.
                   </span>
                 </span>
-                <span className="shrink-0 self-center text-[13px] font-medium text-red-700">View →</span>
+                <span className="shrink-0 self-center text-[13px] font-medium text-red-700">Operations →</span>
               </Link>
             ))}
+
+            <OpsUpdatesCard nowMs={nowMs} />
 
             <Collapsible title="Insights" hint="Charts for managers: what kinds of emails arrive, how urgent the open work is, and where tickets sit on the board.">
               <div className="grid gap-4 p-4 lg:grid-cols-3">
@@ -384,5 +387,27 @@ function ChartBlock({ title, subtitle, children }: { title: string; subtitle: st
       <p className="text-[12px] text-zinc-500">{subtitle}</p>
       <div className="mt-2">{children}</div>
     </div>
+  );
+}
+
+/** Latest steps on bugs handed to the Operations team, so Support can see progress without leaving the dashboard. */
+function OpsUpdatesCard({ nowMs }: { nowMs: number }) {
+  const { data } = useApi<{ updates: OpsUpdate[] }>("/api/operations", 15_000);
+  if (!data || data.updates.length === 0) return null;
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-100 px-4 py-3">
+        <div>
+          <h2 className="flex items-center gap-1.5 text-[14px] font-semibold text-zinc-900">
+            <Wrench className="h-4 w-4 text-green-800" /> Operations updates
+          </h2>
+          <p className="text-xs text-zinc-500">Bugs several customers reported, and what the Operations team has done about them.</p>
+        </div>
+        <Link href="/operations" className="shrink-0 text-[13px] font-medium text-green-800 hover:underline">
+          Open Operations →
+        </Link>
+      </div>
+      <OpsUpdatesList updates={data.updates} nowMs={nowMs} limit={5} />
+    </Card>
   );
 }

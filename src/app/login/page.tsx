@@ -8,7 +8,7 @@ import { currentAccount } from "@/server/auth/current";
 export const metadata: Metadata = { title: "Log in · ResolveIQ" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
-  if (await currentAccount()) redirect("/dashboard");
+  if (await currentAccount()) redirect("/mission");
   const { next } = await searchParams;
   return (
     <AuthCard

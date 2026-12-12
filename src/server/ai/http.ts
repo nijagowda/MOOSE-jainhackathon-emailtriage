@@ -16,6 +16,8 @@ export async function fetchJson(
   init: RequestInit,
   timeoutMs: number,
   retries = 1,
+  /** false = a 429 is not retried at all (used where a quota error will not clear within seconds). */
+  retryRateLimit = true,
 ): Promise<unknown> {
   let attempt = 0;
   for (;;) {
@@ -28,7 +30,7 @@ export async function fetchJson(
         const retryable = res.status === 429 || res.status >= 500;
         const err = new AiError(`${provider} HTTP ${res.status}: ${text.slice(0, 300)}`, provider, res.status, retryable);
         // Rate limits (429) and overload (503) get extra attempts: they usually clear within seconds.
-        if (retryable && attempt < retries + (res.status === 429 ? 2 : res.status === 503 ? 1 : 0)) {
+        if (retryable && !(res.status === 429 && !retryRateLimit) && attempt < retries + (res.status === 429 ? 2 : res.status === 503 ? 1 : 0)) {
           const ra = Number(res.headers.get("retry-after"));
           const hinted = /try again in ([\d.]+)s/i.exec(text); // Groq puts the wait in the message body
           const waitMs = Number.isFinite(ra) && ra > 0 ? ra * 1000 : hinted ? Number(hinted[1]) * 1000 + 250 : 1500 * (attempt + 1);

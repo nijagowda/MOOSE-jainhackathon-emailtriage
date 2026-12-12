@@ -48,7 +48,34 @@ export const DemoSettings = z.object({
   clockOffsetMs: z.number().int(),
 });
 
+export const AUTOPILOT_MODES = ["off", "suggest", "auto"] as const;
+const Mode = z.enum(AUTOPILOT_MODES);
+export const AutopilotSettings = z.object({
+  /** master switch: off = the app only triages, people do everything else */
+  enabled: z.boolean(),
+  /** per kind of email: off = do nothing, suggest = prepare the action and wait for a person, auto = act alone */
+  spam: Mode,
+  inquiry: Mode,
+  refund: Mode,
+  bug: Mode,
+  followUp: Mode,
+  /** below this confidence autopilot never acts alone, whatever the mode */
+  minConfidence: z.number().min(0.5).max(1),
+  /** refunds up to this amount (USD) may be approved without a person */
+  refundAutoLimit: z.number().min(0).max(100000),
+  /** refunds are only automatic within this many days of the order */
+  refundWindowDays: z.number().int().min(1).max(365),
+  /** no reply from the customer for this long after we asked something → send one reminder */
+  nudgeAfterHours: z.number().min(1).max(720),
+  /** still no reply this long after the reminder → close the ticket */
+  closeAfterHours: z.number().min(1).max(720),
+  /** no real order system is connected: unknown order numbers get a generated order so refunds can be demonstrated */
+  simulateOrders: z.boolean(),
+});
+export type AutopilotMode = (typeof AUTOPILOT_MODES)[number];
+
 export const SettingsSchema = z.object({
+  autopilot: AutopilotSettings,
   matching: MatchingSettings,
   escalation: EscalationSettings,
   routing: RoutingSettings,
@@ -59,6 +86,20 @@ export const SettingsSchema = z.object({
 export type Settings = z.infer<typeof SettingsSchema>;
 
 export const DEFAULT_SETTINGS: Settings = {
+  autopilot: {
+    enabled: true,
+    spam: "auto",
+    inquiry: "auto",
+    refund: "auto",
+    bug: "auto",
+    followUp: "auto",
+    minConfidence: 0.75,
+    refundAutoLimit: 100,
+    refundWindowDays: 30,
+    nudgeAfterHours: 24,
+    closeAfterHours: 48,
+    simulateOrders: true,
+  },
   matching: {
     weights: { sender: 0.25, identifier: 0.3, subject: 0.15, semantic: 0.3 },
     autoMergeThreshold: 0.7,

@@ -8,7 +8,7 @@ import { currentAccount } from "@/server/auth/current";
 export const metadata: Metadata = { title: "Create a company account · ResolveIQ" };
 
 export default async function RegisterPage() {
-  if (await currentAccount()) redirect("/dashboard");
+  if (await currentAccount()) redirect("/mission");
   return (
     <AuthCard
       title="Create your company account"

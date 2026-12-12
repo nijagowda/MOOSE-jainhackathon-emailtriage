@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Clock, FastForward, PlugZap, RotateCcw, Trash2 } from "lucide-react";
+import { AgentKeys } from "@/components/agent-keys";
+import { AutopilotRules, type AutopilotSettings } from "@/components/autopilot-rules";
 import { Button, Card, CardHeader, ErrorBanner, Input, Label, PageHeader, Skeleton } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 import { CATEGORY_LABEL, fmtDuration, type Category } from "@/lib/format";
@@ -17,6 +19,7 @@ interface Policy {
 }
 interface SettingsData {
   settings: {
+    autopilot: AutopilotSettings;
     matching: { weights: { sender: number; identifier: number; subject: number; semantic: number }; autoMergeThreshold: number; reviewThreshold: number; reopenWindowDays: number; candidateWindowDays: number };
     escalation: { atRiskFraction: number; followUpBumpCount: number };
     routing: { highValueRefundAmount: number; criticalToSeniorReview: boolean };
@@ -78,6 +81,21 @@ export default function SettingsPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="Settings" description="Business rules are configuration, applied by deterministic code. The AI never changes them." />
+
+      <Card>
+        <CardHeader title="Autopilot" subtitle="How much the system may do on its own, for each kind of email. Off = your team does it, Suggest = prepared for approval, Auto = done automatically." />
+        <div className="p-4">
+          <AutopilotRules key={JSON.stringify(data.settings.autopilot)} value={data.settings.autopilot} onSaved={() => void reload()} />
+        </div>
+      </Card>
+
+      <Card>
+        <div id="agents" className="scroll-mt-4" />
+        <CardHeader title="Connect an AI agent (MCP)" subtitle="Let Claude Code, Cursor or Claude Desktop work this inbox through the Model Context Protocol, with the same rules as your team." />
+        <div className="p-4">
+          <AgentKeys />
+        </div>
+      </Card>
 
       <Card>
         <CardHeader

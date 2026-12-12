@@ -23,6 +23,13 @@ async function main() {
 
   const set = which === "dev" ? DEV_SET : which === "heldout-v2" ? HELDOUT_V2_SET : HELDOUT_SET;
   const db = getDb();
+  // The evaluation measures triage (classification, urgency, threading). Autopilot is switched off so that
+  // automatic replies and closures cannot change what is being measured.
+  {
+    const { updateSettings } = await import("../src/server/services/settings");
+    const { DEFAULT_SETTINGS } = await import("../src/server/services/settings-defaults");
+    updateSettings({ autopilot: { ...DEFAULT_SETTINGS.autopilot, enabled: false } });
+  }
   const started = performance.now();
   const summary = ingestEmails(toInbound(set, Date.now()), "json");
   await kickProcessing();

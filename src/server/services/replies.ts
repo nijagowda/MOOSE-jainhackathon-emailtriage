@@ -8,6 +8,11 @@ import { now } from "./clock";
 import { stripQuoted } from "./normalize";
 import { getSettings } from "./settings";
 import { saveDraft, TICKET_LABEL } from "./tickets";
+import { requireTeam } from "../tenant";
+
+const guardOps = (t: { department: string | null }) => {
+  if (t.department === "operations") requireTeam("operations", "write replies for tickets handed to Operations");
+};
 
 /** Phrases a draft must never contain: they would be unauthorized commitments or invented facts. */
 export const FORBIDDEN_CLAIMS: Array<{ re: RegExp; warning: string }> = [
@@ -42,6 +47,7 @@ export async function generateDraft(ticketId: number) {
   const db = getDb();
   const t = db.select().from(tickets).where(eq(tickets.id, ticketId)).get();
   if (!t) throw new Error("Ticket not found");
+  guardOps(t);
   const cust = db.select().from(customers).where(eq(customers.id, t.customerId)).get();
   const thread = db.select().from(emails).where(eq(emails.ticketId, ticketId)).orderBy(asc(emails.receivedAt)).all();
   const ids = [
@@ -82,5 +88,7 @@ export async function generateDraft(ticketId: number) {
 
 export function saveHumanDraft(ticketId: number, body: string) {
   const db = getDb();
+  const t = db.select({ department: tickets.department }).from(tickets).where(eq(tickets.id, ticketId)).get();
+  if (t) guardOps(t);
   return saveDraft(db, ticketId, body, "human", null, checkDraft(body), now());
 }

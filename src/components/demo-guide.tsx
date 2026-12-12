@@ -84,9 +84,9 @@ export function DemoGuide() {
     },
     {
       done: !!resolved,
-      title: "Draft reply → resolve",
-      detail: resolved ? `${resolved.label} resolved` : "Generate a grounded draft, edit, move to Resolved.",
-      action: !resolved && merged && <GuideLink href={`/tickets/${merged.id}`}>Try it</GuideLink>,
+      title: "Reply sent → resolved",
+      detail: resolved ? `${resolved.label} resolved` : "Autopilot replies and closes routine tickets; approve the rest in Mission Control.",
+      action: !resolved && <GuideLink href="/mission">Mission Control</GuideLink>,
     },
   ];
   const doneCount = steps.filter((s) => s.done).length;

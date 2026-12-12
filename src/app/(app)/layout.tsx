@@ -6,5 +6,5 @@ import { currentAccount } from "@/server/auth/current";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const account = await currentAccount();
   if (!account) redirect("/login");
-  return <AppShell account={{ companyName: account.companyName, userName: account.userName, email: account.email, isDemo: account.isDemo }}>{children}</AppShell>;
+  return <AppShell account={{ companyName: account.companyName, userName: account.userName, email: account.email, isDemo: account.isDemo, role: account.role }}>{children}</AppShell>;
 }

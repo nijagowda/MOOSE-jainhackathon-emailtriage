@@ -26,6 +26,8 @@ export interface OpsMetrics {
     breachedOpen: number;
     atRisk: number;
     openIncidents: number;
+    needsYou: number;
+    autopilotOn: number;
   };
   recentActivity: Array<{ id: number; ticketId: number | null; ticketLabel: string | null; title: string | null; type: string; message: string; createdAt: number }>;
 }
@@ -117,8 +119,8 @@ export function OpsProvider({ children }: { children: ReactNode }) {
   const advanceClock = useCallback(
     async (minutes: number) => {
       try {
-        const r = await api<{ offsetMs: number; escalated: number }>("/api/clock", { method: "POST", json: { advanceMinutes: minutes } });
-        toast.success(`Demo clock moved +${fmtDuration(minutes * 60_000)}`, { description: r.escalated ? `${r.escalated} escalation(s) triggered.` : "No new escalations." });
+        const r = await api<{ offsetMs: number; escalated: number; nudged?: number; closed?: number }>("/api/clock", { method: "POST", json: { advanceMinutes: minutes } });
+        toast.success(`Demo clock moved +${fmtDuration(minutes * 60_000)}`, { description: [r.escalated ? `${r.escalated} escalation(s) triggered.` : "No new escalations.", r.nudged ? `${r.nudged} reminder(s) sent.` : "", r.closed ? `${r.closed} silent ticket(s) closed.` : ""].filter(Boolean).join(" ") });
         notifyDataChanged();
       } catch (e) {
         toast.error((e as Error).message);

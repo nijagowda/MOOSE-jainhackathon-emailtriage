@@ -4,6 +4,7 @@ import { getDb } from "@/server/db/client";
 import { clockOffset, now } from "@/server/services/clock";
 import { getSettings, setClockOffset } from "@/server/services/settings";
 import { escalationSweep } from "@/server/services/sla";
+import { autopilotSweep } from "@/server/services/autopilot";
 
 export const dynamic = "force-dynamic";
 
@@ -19,5 +20,6 @@ export const POST = handle(async (req: Request) => {
   const body = ClockBody.parse(await readJson(req));
   setClockOffset("reset" in body ? 0 : clockOffset() + body.advanceMinutes * 60_000);
   const { escalated } = escalationSweep(getDb(), now(), getSettings());
-  return ok({ now: now(), offsetMs: clockOffset(), escalated });
+  const auto = autopilotSweep(getDb(), now(), getSettings());
+  return ok({ now: now(), offsetMs: clockOffset(), escalated, ...auto });
 });

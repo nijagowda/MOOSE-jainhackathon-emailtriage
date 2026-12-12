@@ -4,7 +4,8 @@ import Link from "next/link";
 import { Logo } from "./logo";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Building2, Clock, Compass, Inbox, KanbanSquare, LayoutDashboard, LogOut, RotateCcw, Search, Settings, Sparkles } from "lucide-react";
+import { Building2, Clock, Compass, Headset, Inbox, KanbanSquare, LayoutDashboard, LogOut, RotateCcw, Search, Settings, Sparkles, Wrench, Zap } from "lucide-react";
+import { TeamProvider, useTeam, type TeamRole } from "@/lib/team";
 import { useServerClock } from "@/lib/api";
 import { OpsProvider, useOps } from "@/lib/ops";
 import { cn, fmtDuration } from "@/lib/format";
@@ -16,14 +17,17 @@ export interface ShellAccount {
   userName: string;
   email: string;
   isDemo: boolean;
+  role: TeamRole;
 }
 
 export function AppShell({ children, account }: { children: React.ReactNode; account: ShellAccount }) {
   return (
     <OpsProvider>
-      <Shell account={account}>{children}</Shell>
-      <CommandPalette />
-      <DemoGuide />
+      <TeamProvider initialRole={account.role}>
+        <Shell account={account}>{children}</Shell>
+        <CommandPalette />
+        <DemoGuide />
+      </TeamProvider>
     </OpsProvider>
   );
 }
@@ -37,7 +41,8 @@ function Shell({ children, account }: { children: React.ReactNode; account: Shel
 
   // Badges point at what needs a human: emails awaiting review, tickets past their SLA.
   const nav = [
-    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, badge: null as null | { n: number; tone: "red" | "amber" | "zinc"; title: string } },
+    { href: "/mission", label: "Mission Control", icon: Zap, badge: (t?.needsYou ? { n: t.needsYou, tone: "amber" as const, title: "Decisions waiting for a person" } : null) as null | { n: number; tone: "red" | "amber" | "zinc"; title: string } },
+    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, badge: null },
     {
       href: "/inbox",
       label: "Inbox",
@@ -45,6 +50,7 @@ function Shell({ children, account }: { children: React.ReactNode; account: Shel
       badge: t?.needsReview ? { n: t.needsReview, tone: "amber" as const, title: "Emails waiting for human review" } : t?.pending ? { n: t.pending, tone: "zinc" as const, title: "Emails being analysed" } : null,
     },
     { href: "/board", label: "Action Board", icon: KanbanSquare, badge: t?.breachedOpen ? { n: t.breachedOpen, tone: "red" as const, title: "Open tickets past their SLA" } : null },
+    { href: "/operations", label: "Operations", icon: Wrench, badge: t?.openIncidents ? { n: t.openIncidents, tone: "amber" as const, title: "Bugs reported by several customers, waiting on Operations" } : null },
     { href: "/settings", label: "Settings", icon: Settings, badge: null },
   ];
   const isActive = (href: string) => (path.startsWith(href) || (href === "/board" && path.startsWith("/tickets")));
@@ -91,6 +97,7 @@ function Shell({ children, account }: { children: React.ReactNode; account: Shel
           ))}
         </nav>
         <div className="space-y-2 border-t border-zinc-100 p-3 text-[11px]">
+          <TeamSwitch />
           <AccountBox account={account} />
           <button
             onClick={() => setGuideOpen(!guideOpen)}
@@ -100,7 +107,7 @@ function Shell({ children, account }: { children: React.ReactNode; account: Shel
           </button>
           <div className="flex items-center gap-1.5 text-zinc-500">
             <Sparkles className="h-3.5 w-3.5" />
-            {metrics ? metrics.aiMode === "ai" ? <span>AI analysis on</span> : <span className="text-amber-700">Rules-only mode (no AI key)</span> : <span>Checking AI…</span>}
+            {metrics ? metrics.aiMode === "ai" ? <span>AI analysis on{metrics.totals.autopilotOn ? " · autopilot on" : ""}</span> : <span className="text-amber-700">Rules-only mode (no AI key)</span> : <span>Checking AI…</span>}
           </div>
           <div className="rounded-md border border-zinc-200 p-1.5">
             <div className="flex items-center gap-1.5 text-zinc-600">
@@ -109,9 +116,9 @@ function Shell({ children, account }: { children: React.ReactNode; account: Shel
               {offset !== 0 && <span className="ml-auto rounded bg-amber-100 px-1 font-semibold text-amber-800">+{fmtDuration(offset)}</span>}
             </div>
             <div className="mt-1.5 flex gap-1">
-              {[60, 180].map((m) => (
+              {[60, 180, 1440].map((m) => (
                 <button key={m} onClick={() => void advanceClock(m)} className="flex-1 rounded border border-zinc-200 py-0.5 font-medium text-zinc-700 hover:bg-zinc-50" title={`Move the demo clock forward ${m / 60}h`}>
-                  +{m / 60}h
+                  {m === 1440 ? "+1d" : `+${m / 60}h`}
                 </button>
               ))}
               <button onClick={() => void resetClock()} disabled={offset === 0} className="rounded border border-zinc-200 px-1.5 py-0.5 text-zinc-600 hover:bg-zinc-50 disabled:opacity-40" title="Reset to real time" aria-label="Reset demo clock">
@@ -134,6 +141,37 @@ function Shell({ children, account }: { children: React.ReactNode; account: Shel
           </button>
         </header>
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-5 py-6">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+/** Demo role switch: work as the Support team or the Operations team (saved per login session). */
+function TeamSwitch() {
+  const { role, switching, setRole } = useTeam();
+  const opts: Array<{ r: TeamRole; label: string; icon: typeof Headset }> = [
+    { r: "support", label: "Support", icon: Headset },
+    { r: "operations", label: "Operations", icon: Wrench },
+  ];
+  return (
+    <div>
+      <div className="mb-1 px-0.5 font-medium text-zinc-500">Working as</div>
+      <div role="radiogroup" aria-label="Working as team" className="grid grid-cols-2 gap-0.5 rounded-md bg-[#F3F4F6] p-0.5">
+        {opts.map(({ r, label, icon: Icon }) => (
+          <button
+            key={r}
+            role="radio"
+            aria-checked={role === r}
+            disabled={switching}
+            onClick={() => void setRole(r)}
+            className={cn(
+              "inline-flex items-center justify-center gap-1 rounded px-1.5 py-1 font-medium transition-colors disabled:opacity-60",
+              role === r ? (r === "operations" ? "bg-green-800 text-white shadow-sm" : "bg-white text-zinc-900 shadow-sm") : "text-zinc-600 hover:text-zinc-900",
+            )}
+          >
+            <Icon className="h-3 w-3" /> {label}
+          </button>
+        ))}
       </div>
     </div>
   );

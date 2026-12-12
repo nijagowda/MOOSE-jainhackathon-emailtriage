@@ -9,6 +9,7 @@ import { now } from "./clock";
 import { extract, type ExtractedId } from "./extract";
 import { combineAnalysis, type CombinedAnalysis } from "./hybrid";
 import { stripQuoted } from "./normalize";
+import { detectInjection } from "./rules";
 import { getSettings } from "./settings";
 import type { Settings } from "./settings-defaults";
 import { escalationSweep } from "./sla";
@@ -18,7 +19,9 @@ import { detectIncident } from "./incidents";
 import { logActivity } from "./activity";
 import { toBuffer } from "./similarity";
 import { URGENCY_RANK, amountInUsd } from "./rules";
-import { currentCompanyId } from "../tenant";
+import { currentAgent, currentCompanyId, currentRole } from "../tenant";
+import { autopilotAfterEmail, autopilotSweep, type EmailOutcome } from "./autopilot";
+import { autopilotActions } from "../db/schema";
 
 /** In-memory progress for the UI. The durable state is the emails.status column. */
 type Progress = { running: boolean; total: number; done: number; failed: number; startedAt: number | null; lastRunMs: number | null; lastError: string | null };
@@ -77,28 +80,33 @@ async function processAllPending() {
     p.failed += res.failed;
   }
   escalationSweep(db, now(), getSettings());
+  autopilotSweep(db, now(), getSettings());
   p.lastRunMs = Math.round(performance.now() - started);
 }
 
 /** AI calls happen outside DB transactions; each email is then committed atomically on its own. */
 export async function processChunk(chunk: EmailRow[], settings: Settings): Promise<{ ok: number; failed: number }> {
   const db = getDb();
-  const ai = await analyzeEmails(
-    chunk.map((e) => ({ ref: String(e.id), fromName: e.fromName, fromEmail: e.fromEmail, subject: e.subject, body: e.body })),
-    settings.ai,
-  );
-
+  // Classification and embeddings are independent, so they run at the same time: the batch takes as long
+  // as the slower call instead of both added together.
   let vectors: Map<number, { model: string; vector: number[] }> = new Map();
   let embedError: string | null = null;
-  try {
-    const emb = await geminiEmbed(
+  const [ai] = await Promise.all([
+    analyzeEmails(
+      chunk.map((e) => ({ ref: String(e.id), fromName: e.fromName, fromEmail: e.fromEmail, subject: e.subject, body: e.body })),
+      settings.ai,
+    ),
+    geminiEmbed(
       chunk.map((e) => `${e.subject}\n${stripQuoted(e.body)}`),
       settings.ai.timeoutMs,
-    );
-    if (emb) vectors = new Map(chunk.map((e, i) => [e.id, { model: emb.model, vector: emb.vectors[i] }]));
-  } catch (e) {
-    embedError = (e as Error).message;
-  }
+    )
+      .then((emb) => {
+        if (emb) vectors = new Map(chunk.map((e, i) => [e.id, { model: emb.model, vector: emb.vectors[i] }]));
+      })
+      .catch((e) => {
+        embedError = (e as Error).message;
+      }),
+  ]);
 
   let ok = 0;
   let failed = 0;
@@ -161,6 +169,7 @@ export function processOne(
       currency: c.currency,
       isFollowUp: c.isFollowUp,
       injectionSuspected: c.injectionSuspected,
+      confidence: c.confidence,
       provider: aiMeta?.provider ?? "rules",
       model: aiMeta?.model ?? null,
       latencyMs: aiMeta?.latencyMs ?? null,
@@ -179,10 +188,24 @@ export function processOne(
   if (c.injectionSuspected) {
     logActivity(tx, { emailId: email.id, type: "injection_flagged", actor: "system", message: "Email contains instructions aimed at the AI. Treated as data; LLM urgency ignored and rule checks enforced.", at: nowMs });
   }
+  if (email.hiddenText) {
+    const hiddenInjection = detectInjection(email.hiddenText).injectionSuspected;
+    if (hiddenInjection) tx.update(emailAnalyses).set({ injectionSuspected: true }).where(eq(emailAnalyses.emailId, email.id)).run();
+    logActivity(tx, {
+      emailId: email.id,
+      type: hiddenInjection ? "injection_flagged" : "hidden_content_removed",
+      actor: "system",
+      message: hiddenInjection
+        ? "The HTML contained hidden instructions aimed at the AI. They were removed before analysis, so the AI never saw them."
+        : "The HTML contained hidden text (e.g. a preheader). It was removed before analysis and kept for review.",
+      at: nowMs,
+    });
+  }
 
   if (c.category === "spam") {
     tx.insert(threadMatches).values({ emailId: email.id, decision: "skipped_spam", blockers: [], explanation: ["Spam is kept out of the ticket queue and SLA tracking."], candidates: [], createdAt: new Date(nowMs) }).run();
     tx.update(emails).set({ status: "processed", ticketId: null, lastError: aiError ? `AI fallback to rules: ${aiError}`.slice(0, 800) : null }).where(eq(emails.id, email.id)).run();
+    autopilotAfterEmail(tx, email, c, { type: "spam" }, settings, nowMs);
     return;
   }
 
@@ -206,7 +229,9 @@ export function processOne(
     nowMs,
     settings.matching,
   );
-  applyMatch(tx, email, c, match, settings, nowMs, "system");
+  const outcome = applyMatch(tx, email, c, match, settings, nowMs, "system");
+  // Triage is finished; policy code now decides what to do about the email (reply, refund, close, or ask a person).
+  autopilotAfterEmail(tx, email, c, outcome, settings, nowMs);
   tx.update(emails).set({ lastError: aiError ? `AI fallback to rules: ${aiError}`.slice(0, 800) : null }).where(eq(emails.id, email.id)).run();
 }
 
@@ -231,13 +256,13 @@ function recordMatch(tx: Exec, emailId: number, match: MatchResult, decision: "a
     .run();
 }
 
-function applyMatch(tx: Exec, email: EmailRow, c: CombinedAnalysis, match: MatchResult, settings: Settings, nowMs: number, actor: "system" | "user") {
+function applyMatch(tx: Exec, email: EmailRow, c: CombinedAnalysis, match: MatchResult, settings: Settings, nowMs: number, actor: "system" | "user"): EmailOutcome {
   const category = c.category as TicketCategory;
   if (match.decision === "review") {
     recordMatch(tx, email.id, match, "needs_review", nowMs, match.ticketId);
     tx.update(emails).set({ status: "needs_review", ticketId: null }).where(eq(emails.id, email.id)).run();
     logActivity(tx, { emailId: email.id, type: "needs_review", actor: "system", message: `Ambiguous thread match: ${match.explanation[0]}`, at: nowMs });
-    return;
+    return { type: "review", suggestedTicketId: match.ticketId, explanation: match.explanation };
   }
   if (match.decision === "merge" && match.ticketId) {
     const t = mergeIntoTicket(
@@ -260,7 +285,7 @@ function applyMatch(tx: Exec, email: EmailRow, c: CombinedAnalysis, match: Match
       }
     }
     linkIncident(tx, t, nowMs, settings);
-    return;
+    return { type: "merged", ticket: t, explanation: match.explanation };
   }
   const t = createTicket(
     tx,
@@ -272,6 +297,7 @@ function applyMatch(tx: Exec, email: EmailRow, c: CombinedAnalysis, match: Match
   recordMatch(tx, email.id, match, actor === "user" ? "review_new_ticket" : "new_ticket", nowMs, t.id);
   tx.update(emails).set({ status: "processed" }).where(eq(emails.id, email.id)).run();
   linkIncident(tx, t, nowMs, settings);
+  return { type: "new", ticket: t, explanation: match.explanation };
 }
 
 /**
@@ -318,7 +344,34 @@ export function resolveReview(emailId: number, action: { type: "merge"; ticketId
     } else {
       applyMatch(tx, email, c, { decision: "new", ticketId: null, best: null, candidates: [], explanation: ["Agent decided this is a new issue after review."] }, settings, nowMs, "user");
     }
+    // If autopilot had put this question in the Needs-you queue, it is answered now.
+    tx.update(autopilotActions)
+      .set({ status: action.type === "merge" ? "approved" : "declined", decidedBy: currentRoleName(), decidedVia: currentAgent(), decidedAt: new Date(nowMs) })
+      .where(and(eq(autopilotActions.emailId, emailId), eq(autopilotActions.kind, "thread_review"), eq(autopilotActions.status, "pending")))
+      .run();
     return tx.select().from(emails).where(eq(emails.id, emailId)).get();
+  });
+}
+const currentRoleName = () => currentRole() ?? "support";
+
+/** A person says an email filed as spam is a real customer email: give it a ticket after all. */
+export function rescueSpam(emailId: number) {
+  const db = getDb();
+  const settings = getSettings();
+  const nowMs = now();
+  return db.transaction((tx) => {
+    const email = tx.select().from(emails).where(eq(emails.id, emailId)).get();
+    const a = tx.select().from(emailAnalyses).where(eq(emailAnalyses.emailId, emailId)).get();
+    if (!email || !a) throw new Error("Email not found");
+    if (a.category !== "spam" || email.ticketId) throw new Error("Refused: this email is not filed as spam");
+    tx.update(emailAnalyses)
+      .set({ category: "general_inquiry", reasoning: `${a.reasoning} [A person marked this as not spam.]`, reasoningTags: [...a.reasoningTags, "human_override"] })
+      .where(eq(emailAnalyses.emailId, emailId))
+      .run();
+    tx.delete(threadMatches).where(eq(threadMatches.emailId, emailId)).run();
+    const c = { category: "general_inquiry", sentiment: a.sentiment, finalUrgency: a.finalUrgency, summary: a.summary, amount: a.amount, currency: a.currency, isContentlessFollowUp: false, isFollowUp: false, ids: [] } as unknown as CombinedAnalysis;
+    const out = applyMatch(tx, email, c, { decision: "new", ticketId: null, best: null, candidates: [], explanation: ["A person marked this email as not spam."] }, settings, nowMs, "user");
+    return out.type === "new" ? out.ticket.id : null;
   });
 }
 
