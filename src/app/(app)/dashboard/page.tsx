@@ -1,22 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowRight, CheckCircle2, ChevronRight, Compass, Inbox, KanbanSquare, Radar, Sparkles, Upload, Wrench } from "lucide-react";
-import { OpsUpdatesList, type OpsUpdate } from "@/components/ops-updates";
-import { Card, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
+import { useState, type ReactNode } from "react";
+import { ArrowRight, Bot, CheckCircle2, ChevronRight, Clock, Compass, Inbox, MailCheck, Radar, Upload, UserRound } from "lucide-react";
+import { EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { TicketDrawer } from "@/components/ticket-drawer";
 import { useApi, useServerClock } from "@/lib/api";
 import { useOps } from "@/lib/ops";
-import { CATEGORY_LABEL, cn, fmtDateTime, fmtDuration, fmtRelative, liveSlaState, type Category, type Urgency } from "@/lib/format";
+import { CATEGORY_LABEL, URGENCY_COLOR, URGENCY_ORDER, cn, fmtDuration, fmtRelative, liveSlaState, type Category, type Urgency } from "@/lib/format";
 
 interface TicketLite {
   id: number;
-  label: string;
   title: string;
   priority: Urgency;
-  priorityRank: number;
   status: string;
   category: Category;
   followUpCount: number;
@@ -30,181 +26,88 @@ interface TicketLite {
 
 interface Metrics {
   serverNow: number;
-  clockOffsetMs: number;
-  aiMode: "ai" | "rules_only";
   totals: Record<string, number | null>;
   categoryDistribution: Record<Category, number>;
   priorityDistribution: Record<Urgency, number>;
-  statusDistribution: Record<string, number>;
-  ai: { byProvider: Record<string, number>; avgLatencyMs: number | null };
-  recentActivity: Array<{ id: number; ticketId: number | null; ticketLabel: string | null; title: string | null; type: string; actor: string; message: string; createdAt: number }>;
-  incidents: Array<{ id: number; title: string; severity: Urgency; affectedCustomers: number; firstReportedAt: number; suggestedInvestigation: string; tickets: Array<{ id: number; label: string }> }>;
+  incidents: Array<{ id: number; title: string; affectedCustomers: number; firstReportedAt: number }>;
   progress: { running: boolean; total: number; done: number };
 }
 
-function HBar({ data, color, unit }: { data: Array<{ name: string; value: number }>; color: string; unit: string }) {
-  const total = data.reduce((s, d) => s + d.value, 0);
-  if (total === 0) return <EmptyState title="No data yet" />;
-  return (
-    <div style={{ height: data.length * 40 + 16 }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} layout="vertical" margin={{ top: 4, right: 40, bottom: 4, left: 4 }} barCategoryGap={10}>
-          <XAxis type="number" hide allowDecimals={false} />
-          <YAxis type="category" dataKey="name" width={120} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: "#52525b" }} />
-          <Tooltip cursor={{ fill: "#f4f4f5" }} formatter={(v) => [`${v} ${unit}`, ""]} separator="" contentStyle={{ fontSize: 12, borderRadius: 6, borderColor: "#e4e4e7" }} />
-          <Bar dataKey="value" radius={[0, 4, 4, 0]} maxBarSize={22} isAnimationActive={false}>
-            {data.map((d) => (
-              <Cell key={d.name} fill={color} />
-            ))}
-            <LabelList dataKey="value" position="right" style={{ fontSize: 12, fill: "#3f3f46" }} />
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
+interface AutopilotStats {
+  stats: { emailsHandled: number; touchless: number; needsPerson: number; automationRate: number | null; repliesSent: number; needsYou: number };
 }
+
+const BRAND = "#166534";
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export default function DashboardPage() {
   const { data: m, error, loading, reload } = useApi<Metrics>("/api/metrics", 5000);
+  const ap = useApi<AutopilotStats>("/api/autopilot", 10_000);
   const tk = useApi<{ serverNow: number; tickets: TicketLite[] }>("/api/tickets", 10_000);
   const nowMs = useServerClock(tk.data?.serverNow);
-  const { loadSample, setGuideOpen } = useOps();
   const [openId, setOpenId] = useState<number | null>(null);
-  const [loadingSample, setLoadingSample] = useState(false);
 
   if (loading && !m)
     return (
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {Array.from({ length: 8 }).map((_, i) => (
-          <Skeleton key={i} className="h-20" />
-        ))}
+      <div className="space-y-4">
+        <Skeleton className="h-48" />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-28" />
+          ))}
+        </div>
       </div>
     );
 
   const t = m?.totals ?? {};
+  const tickets = tk.data?.tickets ?? [];
   const empty = m && (t.emailsReceived ?? 0) === 0;
 
   return (
     <div>
-      <PageHeader
-        title="Dashboard"
-        description="Your support inbox at a glance: what needs you now, and what ResolveIQ already handled."
-        actions={
-          m?.progress.running ? (
-            <div className="w-48">
-              <div className="mb-1 text-right text-xs text-zinc-500 tabular">
-                Analysing {m.progress.done}/{m.progress.total}…
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100">
-                <div className="h-full bg-green-800 transition-all" style={{ width: `${(m.progress.done / Math.max(1, m.progress.total)) * 100}%` }} />
-              </div>
-            </div>
-          ) : null
-        }
-      />
+      <PageHeader title="Dashboard" actions={m?.progress.running ? <Progress done={m.progress.done} total={m.progress.total} /> : null} />
       {error && <ErrorBanner message={error} onRetry={reload} />}
 
       {empty ? (
-        <Card className="p-6">
-          <h2 className="text-base font-semibold text-zinc-900">Get started</h2>
-          <p className="mt-1 text-[13px] text-zinc-500">Bring emails in. Each one is classified, de-duplicated, threaded and given an SLA automatically.</p>
-          <div className="mt-5 grid gap-3 md:grid-cols-3">
-            <button
-              disabled={loadingSample}
-              onClick={async () => {
-                setLoadingSample(true);
-                await loadSample();
-                setLoadingSample(false);
-                void reload();
-              }}
-              className="group rounded-lg border border-green-200 bg-green-50/50 p-4 text-left hover:border-green-600 disabled:opacity-60"
-            >
-              <Inbox className="h-5 w-5 text-green-800" />
-              <div className="mt-2 text-[13px] font-semibold text-zinc-900">{loadingSample ? "Loading…" : "Load sample inbox"}</div>
-              <div className="mt-0.5 text-xs text-zinc-500">104 realistic emails (3 in HTML) with follow-ups, duplicates, an outage and SLA breaches.</div>
-            </button>
-            <Link href="/inbox" className="rounded-lg border border-zinc-200 p-4 hover:border-zinc-300">
-              <Upload className="h-5 w-5 text-zinc-600" />
-              <div className="mt-2 text-[13px] font-semibold text-zinc-900">Paste or upload</div>
-              <div className="mt-0.5 text-xs text-zinc-500">Paste a raw email, or upload a CSV / JSON file of emails.</div>
-            </Link>
-            <button onClick={() => setGuideOpen(true)} className="rounded-lg border border-zinc-200 p-4 text-left hover:border-zinc-300">
-              <Compass className="h-5 w-5 text-zinc-600" />
-              <div className="mt-2 text-[13px] font-semibold text-zinc-900">Open the demo guide</div>
-              <div className="mt-0.5 text-xs text-zinc-500">A live checklist: duplicates, thread merges, SLA escalation, incidents.</div>
-            </button>
-          </div>
-        </Card>
+        <GetStarted onLoaded={reload} />
       ) : (
         m && (
-          <div className="space-y-5">
-            <TodaySummary tickets={tk.data?.tickets ?? []} nowMs={nowMs} critical={t.criticalOpen ?? 0} onOpen={setOpenId} />
-            <Pipeline t={t} />
-            <DoNext tickets={tk.data?.tickets ?? []} nowMs={nowMs} onOpen={setOpenId} />
+          <div className="space-y-4">
+            <Hero tickets={tickets} nowMs={nowMs} stats={ap.data?.stats ?? null} onOpen={setOpenId} />
 
             {m.incidents.map((i) => (
-              <Link key={i.id} href="/operations" className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50/40 px-4 py-3 hover:border-red-300">
-                <Radar className="mt-0.5 h-5 w-5 shrink-0 text-red-700" aria-hidden />
+              <Link key={i.id} href="/operations" className="group flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 transition hover:border-red-300">
+                <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-100">
+                  <span className="absolute inset-0 animate-ping rounded-full bg-red-200 opacity-60" />
+                  <Radar className="relative h-4 w-4 text-red-700" aria-hidden />
+                </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[14px] font-semibold text-zinc-900">
-                    Possible outage: {i.affectedCustomers} different customers report the same problem
+                    Possible outage: {plural(i.affectedCustomers, "customer")} report the same problem
                   </span>
-                  <span className="mt-0.5 block text-[13px] text-zinc-600">
-                    “{i.title.replace(/^Possible incident:\s*/i, "")}”. Sent to the Operations team: they fix the cause and reply to all {i.affectedCustomers} customers at once. First reported {fmtRelative(i.firstReportedAt, m.serverNow)}.
+                  <span className="block truncate text-[12px] text-zinc-600">
+                    “{i.title.replace(/^Possible incident:\s*/i, "")}” · first reported {fmtRelative(i.firstReportedAt, m.serverNow)} · Operations is on it
                   </span>
                 </span>
-                <span className="shrink-0 self-center text-[13px] font-medium text-red-700">Operations →</span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-red-400 transition group-hover:translate-x-0.5" aria-hidden />
               </Link>
             ))}
 
-            <OpsUpdatesCard nowMs={nowMs} />
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat icon={Inbox} label="Emails read" value={t.emailsProcessed ?? 0} note={`${t.spam ?? 0} spam filtered out`} href="/inbox" />
+              <Stat icon={MailCheck} label="Replies sent for you" value={ap.data?.stats.repliesSent ?? 0} note={`${(t.followUpsMerged ?? 0) + (t.duplicatesPrevented ?? 0)} repeats merged`} href="/mission" />
+              <Stat icon={UserRound} label="Waiting for a person" value={ap.data?.stats.needsYou ?? t.needsYou ?? 0} note="decisions only you can make" href="/mission" accent={(ap.data?.stats.needsYou ?? 0) > 0} />
+              <SlaStat pct={t.slaCompliance ?? null} evaluated={t.slaEvaluated ?? 0} />
+            </div>
 
-            <Collapsible title="Insights" hint="Charts for managers: what kinds of emails arrive, how urgent the open work is, and where tickets sit on the board.">
-              <div className="grid gap-4 p-4 lg:grid-cols-3">
-                <ChartBlock title="What customers write about" subtitle="All analysed emails, by category">
-                  <HBar unit="emails" color="#374151" data={(Object.keys(CATEGORY_LABEL) as Category[]).map((c) => ({ name: CATEGORY_LABEL[c], value: m.categoryDistribution[c] ?? 0 }))} />
-                </ChartBlock>
-                <ChartBlock title="How urgent the open work is" subtitle="Open tickets, by current priority">
-                  <HBar unit="tickets" color="#374151" data={(["critical", "high", "medium", "low"] as Urgency[]).map((u) => ({ name: u[0].toUpperCase() + u.slice(1), value: m.priorityDistribution[u] ?? 0 }))} />
-                </ChartBlock>
-                <ChartBlock title="Where tickets are on the board" subtitle="Tickets in each column">
-                  <HBar unit="tickets" color="#374151" data={[["new", "New"], ["draft_ready", "Draft Ready"], ["ticket_created", "Ticket Created"], ["resolved", "Resolved"]].map(([k, n]) => ({ name: n, value: m.statusDistribution[k] ?? 0 }))} />
-                </ChartBlock>
+            <div className="grid gap-4 lg:grid-cols-5">
+              <DoNext tickets={tickets} nowMs={nowMs} onOpen={setOpenId} className="lg:col-span-3" />
+              <div className="space-y-4 lg:col-span-2">
+                <UrgencyCard dist={m.priorityDistribution} />
+                <CategoryCard dist={m.categoryDistribution} />
               </div>
-              <div className="flex flex-wrap gap-x-6 gap-y-1 border-t border-zinc-100 px-4 py-3 text-[12px] text-zinc-600">
-                <span>
-                  <b className="font-semibold text-zinc-900">SLA kept:</b> {t.slaCompliance == null ? "no tickets closed yet" : `${t.slaCompliance}% of ${t.slaEvaluated} tickets were answered on time`}
-                </span>
-                <span>
-                  <b className="font-semibold text-zinc-900">Read by:</b>{" "}
-                  {Object.entries(m.ai.byProvider).filter(([, n]) => n > 0).map(([p, n]) => `${p} ${n}`).join(" · ") || "—"}
-                  {m.ai.avgLatencyMs != null && ` · about ${m.ai.avgLatencyMs} ms per email`}
-                </span>
-              </div>
-            </Collapsible>
-
-            <Collapsible title="Recent activity" hint="Everything ResolveIQ and your team did, newest first: merges, escalations, status changes.">
-              {m.recentActivity.length === 0 ? (
-                <EmptyState title="No activity yet" />
-              ) : (
-                <ul className="divide-y divide-zinc-100">
-                  {m.recentActivity.map((a) => (
-                    <li key={a.id} className="flex items-start gap-3 px-4 py-2 text-[13px]">
-                      <span className="w-16 shrink-0 pt-0.5 text-[11px] text-zinc-400 tabular">{fmtRelative(a.createdAt, m.serverNow)}</span>
-                      <span className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", a.type === "escalated" ? "bg-red-600" : a.type === "merged" || a.type === "resolved" ? "bg-green-700" : "bg-zinc-300")} />
-                      <div className="min-w-0">
-                        {a.ticketLabel && (
-                          <Link href={`/tickets/${a.ticketId}`} className="mr-1.5 font-mono text-xs text-green-800 hover:underline">
-                            {a.ticketLabel}
-                          </Link>
-                        )}
-                        <span className="text-zinc-700">{humanize(a.message)}</span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Collapsible>
+            </div>
           </div>
         )
       )}
@@ -220,143 +123,189 @@ export default function DashboardPage() {
   );
 }
 
-/** Breached first, then due soon, then critical; soonest deadline first. */
+/* ---------- hero ---------- */
+
+/** Overdue first, then due soon, then critical; soonest deadline first. */
 function workQueue(tickets: TicketLite[], nowMs: number) {
   const rank = (t: TicketLite) => {
     const s = liveSlaState(t, nowMs);
-    return s === "breached" ? 0 : s === "at_risk" ? 1 : t.priority === "critical" ? 2 : 9;
+    return s === "breached" ? 0 : s === "at_risk" ? 1 : t.priority === "critical" ? 2 : t.priority === "high" ? 3 : 4;
   };
-  return tickets.filter((t) => t.status !== "resolved" && rank(t) < 9).sort((a, b) => rank(a) - rank(b) || a.slaDeadline - b.slaDeadline);
+  return tickets.filter((t) => t.status !== "resolved").sort((a, b) => rank(a) - rank(b) || a.slaDeadline - b.slaDeadline);
 }
 
-/** Replace machine timestamps in activity messages with readable dates. */
-function humanize(msg: string) {
-  return msg
-    .replace(/\s*\(deadline \d{4}-\d\d-\d\dT[\d:.]+Z\)/g, "")
-    .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (iso) => fmtDateTime(Date.parse(iso)));
-}
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** One sentence that says how things stand, and one button that says where to start. */
-function TodaySummary({ tickets, nowMs, critical, onOpen }: { tickets: TicketLite[]; nowMs: number; critical: number; onOpen: (id: number) => void }) {
+function Hero({ tickets, nowMs, stats, onOpen }: { tickets: TicketLite[]; nowMs: number; stats: AutopilotStats["stats"] | null; onOpen: (id: number) => void }) {
   const open = tickets.filter((t) => t.status !== "resolved");
   const overdue = open.filter((t) => liveSlaState(t, nowMs) === "breached").length;
   const dueSoon = open.filter((t) => liveSlaState(t, nowMs) === "at_risk").length;
   const first = workQueue(tickets, nowMs)[0];
+  const tone = overdue > 0 ? "late" : dueSoon > 0 ? "soon" : "good";
   const headline =
     overdue > 0
-      ? `${plural(overdue, "ticket has", "tickets have")} missed the reply deadline.`
+      ? `${plural(overdue, "ticket is", "tickets are")} past the reply deadline.`
       : dueSoon > 0
-        ? `Nothing is overdue, but ${plural(dueSoon, "ticket is", "tickets are")} close to the deadline.`
+        ? `${plural(dueSoon, "ticket is", "tickets are")} close to the reply deadline.`
         : open.length > 0
-          ? "You're on track. Every open ticket is within its deadline."
-          : "All caught up. There are no open tickets.";
-  return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-5 md:p-6">
-      <h2 className="text-xl font-semibold tracking-tight text-zinc-900 md:text-2xl">{headline}</h2>
-      <p className="mt-1.5 text-[14px] text-zinc-600">
-        {open.length > 0 ? (
-          <>
-            {plural(open.length, "customer conversation is", "customer conversations are")} waiting for a reply
-            {critical > 0 && <>, and {plural(critical, "is", "are")} marked critical</>}
-            {dueSoon > 0 && overdue > 0 && <>; {dueSoon} more will be overdue soon</>}. ResolveIQ has already put them in order for you.
-          </>
-        ) : (
-          "New emails will appear here as soon as they arrive."
-        )}
-      </p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {first && (
-          <button onClick={() => onOpen(first.id)} className="inline-flex h-10 items-center gap-2 rounded-md bg-green-800 px-4 text-[14px] font-medium text-white hover:bg-green-900">
-            Start with the most urgent ticket <ArrowRight className="h-4 w-4" />
-          </button>
-        )}
-        <Link href="/board" className="inline-flex h-10 items-center rounded-md border border-zinc-200 px-4 text-[14px] font-medium text-zinc-800 hover:bg-zinc-50">
-          See all tickets on the board
-        </Link>
-      </div>
-    </section>
-  );
-}
+          ? "You're on track."
+          : "All caught up.";
+  const sub =
+    open.length > 0
+      ? `${plural(open.length, "conversation")} open. ResolveIQ has put them in order, most urgent first.`
+      : "No open tickets. New emails are sorted the moment they arrive.";
+  const rate = stats?.automationRate ?? null;
 
-/** The product explained as its own pipeline: each step has a number and a plain sentence. */
-function Pipeline({ t }: { t: Record<string, number | null> }) {
-  const auto = (t.duplicatesPrevented ?? 0) + (t.followUpsMerged ?? 0);
-  const steps = [
-    { icon: Inbox, n: t.emailsProcessed ?? 0, label: "Emails read", body: "Every incoming email is read, sorted by type and given an urgency.", href: "/inbox", cta: "Open inbox" },
-    { icon: Sparkles, n: auto, label: "Handled automatically", body: `${t.followUpsMerged ?? 0} follow-ups joined their original ticket and ${t.duplicatesPrevented ?? 0} duplicates were ignored, so nobody answers twice.`, href: null, cta: null },
-    { icon: KanbanSquare, n: t.openTickets ?? 0, label: "Waiting for you", body: "One ticket per customer problem, each with a reply deadline.", href: "/board", cta: "Open board" },
-    { icon: CheckCircle2, n: t.resolved ?? 0, label: "Resolved", body: "Closed tickets. If the customer writes again, the ticket reopens.", href: "/board", cta: null },
-  ];
   return (
-    <section aria-labelledby="flow-title">
-      <h2 id="flow-title" className="mb-2 text-[13px] font-semibold text-zinc-900">
-        How ResolveIQ handled your inbox
-      </h2>
-      <ol className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        {steps.map((s, i) => (
-          <li key={s.label} className="relative rounded-lg bg-[#F3F4F6] p-4">
-            <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-600">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-[11px] font-semibold text-green-800">{i + 1}</span>
-              <s.icon className="h-4 w-4 text-green-800" aria-hidden />
-              {s.label}
-            </div>
-            <div className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900 tabular">{s.n}</div>
-            <p className="mt-1 text-[12px] leading-relaxed text-zinc-600">{s.body}</p>
-            {s.href && s.cta && (
-              <Link href={s.href} className="mt-2 inline-block text-[12px] font-medium text-green-800 hover:underline">
-                {s.cta} →
-              </Link>
+    <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b3b22] via-[#125a32] to-[#1b7a44] p-5 text-white shadow-sm md:p-7">
+      <div aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-white/5" />
+      <div aria-hidden className="pointer-events-none absolute -bottom-28 right-40 h-56 w-56 rounded-full bg-white/5" />
+      <div className="relative flex flex-col gap-6 md:flex-row md:items-center">
+        <div className="min-w-0 flex-1">
+          <span
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide",
+              tone === "late" ? "bg-red-500/20 text-red-100" : tone === "soon" ? "bg-amber-400/20 text-amber-100" : "bg-white/15 text-green-50",
             )}
-            {i < steps.length - 1 && <ChevronRight className="absolute -right-2.5 top-1/2 z-10 hidden h-4 w-4 -translate-y-1/2 text-zinc-400 lg:block" aria-hidden />}
-          </li>
-        ))}
-      </ol>
+          >
+            {tone === "good" ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
+            {tone === "late" ? "Needs attention" : tone === "soon" ? "Deadlines coming up" : "Healthy"}
+          </span>
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight md:text-[28px] md:leading-tight">{headline}</h2>
+          <p className="mt-1.5 max-w-xl text-[14px] text-green-50/80">{sub}</p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            {first && (
+              <button onClick={() => onOpen(first.id)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-white px-4 text-[14px] font-semibold text-green-900 shadow-sm transition hover:bg-green-50">
+                Open the most urgent <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
+            <Link href="/mission" className="inline-flex h-10 items-center gap-2 rounded-lg bg-white/10 px-4 text-[14px] font-medium text-white ring-1 ring-white/25 transition hover:bg-white/20">
+              <Bot className="h-4 w-4" /> Mission Control
+            </Link>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-4 md:flex-col md:gap-2">
+          <Ring pct={rate ?? 0} />
+          <p className="max-w-[11rem] text-[13px] leading-snug text-green-50/85 md:text-center">
+            {rate == null || !stats ? (
+              "Autopilot hasn't handled an email yet."
+            ) : (
+              <>
+                <b className="font-semibold text-white">{stats.touchless}</b> of {stats.emailsHandled} emails handled with no person needed
+              </>
+            )}
+          </p>
+        </div>
+      </div>
     </section>
   );
 }
 
-/** The next five tickets to work, each with the reason it is on the list. */
-function DoNext({ tickets, nowMs, onOpen }: { tickets: TicketLite[]; nowMs: number; onOpen: (id: number) => void }) {
-  const queue = workQueue(tickets, nowMs);
-  if (tickets.length === 0) return null;
+function Ring({ pct }: { pct: number }) {
+  const r = 52;
+  const c = 2 * Math.PI * r;
+  const dash = (Math.max(0, Math.min(100, pct)) / 100) * c;
   return (
-    <section className="rounded-lg border border-zinc-200 bg-white">
-      <div className="flex items-end justify-between gap-3 border-b border-zinc-100 px-4 py-3">
-        <div>
-          <h2 className="text-[15px] font-semibold text-zinc-900">Do these next</h2>
-          <p className="mt-0.5 text-[12px] text-zinc-500">Overdue first, then the ones due soonest. Click a ticket to read it and reply.</p>
-        </div>
-        {queue.length > 5 && (
-          <Link href="/board" className="shrink-0 text-[12px] font-medium text-green-800 hover:underline">
-            All {queue.length} →
-          </Link>
-        )}
+    <div className="relative h-32 w-32 shrink-0" role="img" aria-label={`${pct}% handled automatically`}>
+      <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
+        <circle cx="60" cy="60" r={r} fill="none" stroke="rgba(255,255,255,0.15)" strokeWidth="10" />
+        <circle cx="60" cy="60" r={r} fill="none" stroke="#ffffff" strokeWidth="10" strokeLinecap="round" strokeDasharray={`${dash} ${c}`} className="transition-[stroke-dasharray] duration-700 ease-out" />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-3xl font-semibold tracking-tight tabular">{pct}%</span>
+        <span className="text-[10px] font-medium uppercase tracking-wider text-green-50/70">automated</span>
       </div>
+    </div>
+  );
+}
+
+/* ---------- stat tiles ---------- */
+
+function Tile({ children, href, className }: { children: ReactNode; href?: string; className?: string }) {
+  const cls = cn("group relative rounded-xl border border-zinc-200 bg-white p-4 transition", href && "hover:-translate-y-0.5 hover:border-zinc-300 hover:shadow-md", className);
+  return href ? (
+    <Link href={href} className={cls}>
+      {children}
+    </Link>
+  ) : (
+    <div className={cls}>{children}</div>
+  );
+}
+
+function Stat({ icon: Icon, label, value, note, href, accent }: { icon: typeof Inbox; label: string; value: number; note: string; href: string; accent?: boolean }) {
+  return (
+    <Tile href={href}>
+      <div className="flex items-center justify-between">
+        <span className={cn("flex h-8 w-8 items-center justify-center rounded-lg", accent ? "bg-amber-50 text-amber-700" : "bg-green-50 text-green-800")}>
+          <Icon className="h-4 w-4" aria-hidden />
+        </span>
+        <ChevronRight className="h-4 w-4 text-zinc-300 transition group-hover:translate-x-0.5 group-hover:text-zinc-500" aria-hidden />
+      </div>
+      <div className="mt-3 text-[28px] font-semibold leading-none tracking-tight text-zinc-900 tabular">{value}</div>
+      <div className="mt-1.5 text-[13px] font-medium text-zinc-700">{label}</div>
+      <Tip>{note}</Tip>
+    </Tile>
+  );
+}
+
+function SlaStat({ pct, evaluated }: { pct: number | null; evaluated: number }) {
+  const v = pct ?? 0;
+  const good = v >= 90;
+  return (
+    <Tile>
+      <div className="flex items-center justify-between">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-green-50 text-green-800">
+          <Clock className="h-4 w-4" aria-hidden />
+        </span>
+      </div>
+      <div className="mt-3 text-[28px] font-semibold leading-none tracking-tight text-zinc-900 tabular">{pct == null ? "—" : `${Math.round(v)}%`}</div>
+      <div className="mt-1.5 text-[13px] font-medium text-zinc-700">Replied on time</div>
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-100" role="img" aria-label={`${Math.round(v)}% of tickets answered before the deadline`}>
+        <div className={cn("h-full rounded-full transition-all duration-700", good ? "bg-green-700" : v >= 60 ? "bg-amber-500" : "bg-red-700")} style={{ width: `${v}%` }} />
+      </div>
+      <Tip>{evaluated ? `${Math.round(v)}% of ${plural(evaluated, "ticket")} answered before the deadline` : "No deadlines reached yet"}</Tip>
+    </Tile>
+  );
+}
+
+/* ---------- work list ---------- */
+
+function DoNext({ tickets, nowMs, onOpen, className }: { tickets: TicketLite[]; nowMs: number; onOpen: (id: number) => void; className?: string }) {
+  const queue = workQueue(tickets, nowMs);
+  return (
+    <section className={cn("rounded-xl border border-zinc-200 bg-white", className)}>
+      <header className="flex items-center justify-between gap-3 px-4 pb-2 pt-4">
+        <h2 className="text-[15px] font-semibold text-zinc-900">Do these next</h2>
+        <Link href="/board" className="shrink-0 text-[12px] font-medium text-green-800 hover:underline">
+          {queue.length > 6 ? `All ${queue.length}` : "Board"} →
+        </Link>
+      </header>
       {queue.length === 0 ? (
-        <EmptyState title="Nothing urgent. Every open ticket is on track." />
+        <EmptyState title="Nothing open. Nice work." />
       ) : (
-        <ul className="divide-y divide-zinc-100">
-          {queue.slice(0, 5).map((t) => {
+        <ul className="px-2 pb-2">
+          {queue.slice(0, 6).map((t) => {
             const s = liveSlaState(t, nowMs);
             const left = t.slaDeadline - nowMs;
+            const used = Math.min(100, Math.max(2, ((nowMs - t.createdAt) / Math.max(1, t.slaDeadline - t.createdAt)) * 100));
+            const tone = s === "breached" ? "bg-red-700" : s === "at_risk" ? "bg-amber-500" : "bg-green-700";
             return (
               <li key={t.id}>
-                <button onClick={() => onOpen(t.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-zinc-50">
+                <button
+                  onClick={() => onOpen(t.id)}
+                  title={`${t.customerName ?? t.customerEmail} · ${CATEGORY_LABEL[t.category]} · ${cap(t.priority)} urgency${t.incidentId != null ? " · part of an outage" : ""} · ${Math.round(used)}% of the reply window used`}
+                  className="group flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left transition hover:bg-zinc-50">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: URGENCY_COLOR[t.priority] }} title={`${t.priority} urgency`} aria-hidden />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14px] font-medium text-zinc-900">{t.title}</span>
-                    <span className="mt-0.5 block truncate text-[12px] text-zinc-500">
-                      {t.customerName ?? t.customerEmail} · {CATEGORY_LABEL[t.category] ?? t.category}
-                      {t.priority === "critical" && " · Critical"}
-                      {t.followUpCount > 0 && ` · ${plural(t.followUpCount, "follow-up")}`}
-                      {t.incidentId != null && " · Part of a possible outage"}
+                    <span className="flex items-baseline justify-between gap-3">
+                      <span className="truncate text-[14px] font-medium text-zinc-900">{t.title}</span>
+                      <span className={cn("shrink-0 text-[12px] font-medium tabular", s === "breached" ? "text-red-700" : s === "at_risk" ? "text-amber-700" : "text-zinc-500")}>
+                        {s === "breached" ? `${fmtDuration(-left)} late` : `${fmtDuration(left)} left`}
+                      </span>
+                    </span>
+                    <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-zinc-100">
+                      <span className={cn("block h-full rounded-full", tone)} style={{ width: `${used}%` }} />
                     </span>
                   </span>
-                  <span className={cn("shrink-0 text-right text-[12px] font-medium tabular", s === "breached" ? "text-red-700" : s === "at_risk" ? "text-amber-700" : "text-zinc-600")}>
-                    {s === "breached" ? `Overdue by ${fmtDuration(-left)}` : `Reply due in ${fmtDuration(left)}`}
-                  </span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300" aria-hidden />
                 </button>
               </li>
             );
@@ -367,47 +316,137 @@ function DoNext({ tickets, nowMs, onOpen }: { tickets: TicketLite[]; nowMs: numb
   );
 }
 
-function Collapsible({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
+/* ---------- charts ---------- */
+
+function ChartCard({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
-    <details className="group rounded-lg border border-zinc-200 bg-white">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 transition-transform group-open:rotate-90" aria-hidden />
-        <span className="text-[14px] font-semibold text-zinc-900">{title}</span>
-        <span className="hidden truncate text-[12px] text-zinc-500 sm:inline">· {hint}</span>
-      </summary>
-      <div className="border-t border-zinc-100">{children}</div>
-    </details>
+    <section className="rounded-xl border border-zinc-200 bg-white p-4">
+      <h2 className="flex items-baseline justify-between gap-2 text-[15px] font-semibold text-zinc-900">
+        {title}
+        <span className="text-[12px] font-normal text-zinc-500 tabular">{subtitle}</span>
+      </h2>
+      <div className="mt-3">{children}</div>
+    </section>
   );
 }
 
-function ChartBlock({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+/** Part of a whole with an order: one tall segmented bar plus a labelled legend. */
+function UrgencyCard({ dist }: { dist: Record<Urgency, number> }) {
+  const total = URGENCY_ORDER.reduce((s, u) => s + (dist[u] ?? 0), 0);
   return (
-    <div>
-      <h3 className="text-[13px] font-semibold text-zinc-900">{title}</h3>
-      <p className="text-[12px] text-zinc-500">{subtitle}</p>
-      <div className="mt-2">{children}</div>
+    <ChartCard title="Open tickets by urgency" subtitle={total ? `${total} open` : "none open"}>
+      {total === 0 ? (
+        <div className="h-8 rounded-md bg-zinc-100" />
+      ) : (
+        <div className="flex h-8 gap-0.5 overflow-hidden rounded-md">
+          {URGENCY_ORDER.filter((u) => dist[u] > 0).map((u) => (
+            <div key={u} className="group relative h-full transition-[filter] hover:brightness-110" style={{ flexGrow: dist[u], background: URGENCY_COLOR[u] }}>
+              <Tip>
+                {cap(u)}: {plural(dist[u], "ticket")} ({Math.round((dist[u] / total) * 100)}%)
+              </Tip>
+            </div>
+          ))}
+        </div>
+      )}
+      <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5">
+        {URGENCY_ORDER.map((u) => (
+          <li key={u} className="flex items-center gap-2 text-[13px] text-zinc-700">
+            <span className="h-2.5 w-2.5 rounded-sm" style={{ background: URGENCY_COLOR[u] }} aria-hidden />
+            {cap(u)}
+            <span className="ml-auto font-medium text-zinc-900 tabular">{dist[u] ?? 0}</span>
+          </li>
+        ))}
+      </ul>
+    </ChartCard>
+  );
+}
+
+/** One measure across unordered categories: ranked bars in a single colour. */
+function CategoryCard({ dist }: { dist: Record<Category, number> }) {
+  const rows = (Object.keys(CATEGORY_LABEL) as Category[]).map((c) => ({ c, n: dist[c] ?? 0 })).sort((a, b) => b.n - a.n);
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  return (
+    <ChartCard title="What customers write about" subtitle={`${total} emails`}>
+      <ul className="space-y-2.5">
+        {rows.map((r) => (
+          <li key={r.c} className="group relative">
+            <div className="flex items-baseline justify-between text-[13px]">
+              <span className="text-zinc-700">{CATEGORY_LABEL[r.c]}</span>
+              <span className="font-medium text-zinc-900 tabular">{r.n}</span>
+            </div>
+            <div className="mt-1 h-2 rounded-full bg-zinc-100">
+              <div className="h-full rounded-full transition-all duration-700" style={{ width: `${(r.n / max) * 100}%`, minWidth: r.n ? 4 : 0, background: BRAND }} />
+            </div>
+            <Tip>
+              {CATEGORY_LABEL[r.c]}: {total ? Math.round((r.n / total) * 100) : 0}% of emails
+            </Tip>
+          </li>
+        ))}
+      </ul>
+    </ChartCard>
+  );
+}
+
+function Tip({ children }: { children: ReactNode }) {
+  return (
+    <span role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-zinc-900 px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-lg transition group-hover:opacity-100">
+      {children}
+    </span>
+  );
+}
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+/* ---------- empty + progress ---------- */
+
+function Progress({ done, total }: { done: number; total: number }) {
+  return (
+    <div className="w-48">
+      <div className="mb-1 text-right text-xs text-zinc-500 tabular">
+        Reading emails {done}/{total}…
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100">
+        <div className="h-full bg-green-700 transition-all" style={{ width: `${(done / Math.max(1, total)) * 100}%` }} />
+      </div>
     </div>
   );
 }
 
-/** Latest steps on bugs handed to the Operations team, so Support can see progress without leaving the dashboard. */
-function OpsUpdatesCard({ nowMs }: { nowMs: number }) {
-  const { data } = useApi<{ updates: OpsUpdate[] }>("/api/operations", 15_000);
-  if (!data || data.updates.length === 0) return null;
+function GetStarted({ onLoaded }: { onLoaded: () => void }) {
+  const { loadSample, setGuideOpen } = useOps();
+  const [busy, setBusy] = useState(false);
+  const card = "group rounded-xl border p-5 text-left transition hover:-translate-y-0.5 hover:shadow-md";
   return (
-    <Card>
-      <div className="flex items-center justify-between gap-2 border-b border-zinc-100 px-4 py-3">
-        <div>
-          <h2 className="flex items-center gap-1.5 text-[14px] font-semibold text-zinc-900">
-            <Wrench className="h-4 w-4 text-green-800" /> Operations updates
-          </h2>
-          <p className="text-xs text-zinc-500">Bugs several customers reported, and what the Operations team has done about them.</p>
-        </div>
-        <Link href="/operations" className="shrink-0 text-[13px] font-medium text-green-800 hover:underline">
-          Open Operations →
+    <section className="rounded-2xl border border-zinc-200 bg-white p-6 md:p-8">
+      <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">Let&apos;s fill your inbox</h2>
+      <p className="mt-1 text-[14px] text-zinc-500">Every email is sorted, merged with its thread and given a reply deadline automatically.</p>
+      <div className="mt-6 grid gap-3 md:grid-cols-3">
+        <button
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await loadSample();
+            setBusy(false);
+            onLoaded();
+          }}
+          className={cn(card, "border-green-200 bg-green-50/60 hover:border-green-600 disabled:opacity-60")}
+        >
+          <Inbox className="h-5 w-5 text-green-800" />
+          <div className="mt-3 text-[14px] font-semibold text-zinc-900">{busy ? "Loading…" : "Load the sample inbox"}</div>
+          <div className="mt-1 text-[12px] text-zinc-500">104 realistic emails with follow-ups, duplicates and an outage.</div>
+        </button>
+        <Link href="/inbox" className={cn(card, "border-zinc-200 hover:border-zinc-300")}>
+          <Upload className="h-5 w-5 text-zinc-600" />
+          <div className="mt-3 text-[14px] font-semibold text-zinc-900">Paste or upload</div>
+          <div className="mt-1 text-[12px] text-zinc-500">A raw email, or a CSV / JSON file of emails.</div>
         </Link>
+        <button onClick={() => setGuideOpen(true)} className={cn(card, "border-zinc-200 hover:border-zinc-300")}>
+          <Compass className="h-5 w-5 text-zinc-600" />
+          <div className="mt-3 text-[14px] font-semibold text-zinc-900">Take the tour</div>
+          <div className="mt-1 text-[12px] text-zinc-500">A short checklist of what ResolveIQ does.</div>
+        </button>
       </div>
-      <OpsUpdatesList updates={data.updates} nowMs={nowMs} limit={5} />
-    </Card>
+    </section>
   );
 }

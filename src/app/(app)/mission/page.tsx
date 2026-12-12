@@ -3,19 +3,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  AlertTriangle,
   Ban,
   BellRing,
   Bot,
   Bug,
   CheckCircle2,
-  ChevronDown,
+  ChevronRight,
   CircleHelp,
   GitMerge,
   Inbox,
+  Keyboard,
   Loader2,
+  Lock,
   MailCheck,
   Pause,
+  PenLine,
   Play,
   ReceiptText,
   RotateCcw,
@@ -23,17 +25,15 @@ import {
   SlidersHorizontal,
   Sparkles,
   Undo2,
-  UserRound,
   Wrench,
 } from "lucide-react";
 import Link from "next/link";
 import { AutopilotRules, type AutopilotSettings } from "@/components/autopilot-rules";
-import { PriorityBadge } from "@/components/badges";
 import { TicketDrawer } from "@/components/ticket-drawer";
-import { Button, Card, Dialog, ErrorBanner, Skeleton, Textarea } from "@/components/ui";
+import { Button, Dialog, ErrorBanner, Skeleton, Textarea } from "@/components/ui";
 import { api, useApi, useServerClock } from "@/lib/api";
 import { notifyDataChanged, useOps } from "@/lib/ops";
-import { cn, fmtRelative, type Urgency } from "@/lib/format";
+import { URGENCY_COLOR, cn, fmtRelative, type Urgency } from "@/lib/format";
 
 interface Item {
   id: number;
@@ -239,80 +239,77 @@ export default function MissionControl() {
 
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight text-zinc-900">Mission Control</h1>
-          <p className="mt-0.5 text-[13px] text-zinc-500">Autopilot handles routine emails from start to finish. You only see the ones that need a person.</p>
-        </div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-lg font-semibold tracking-tight text-zinc-900">Mission Control</h1>
         <div className="flex flex-wrap items-center gap-2">
           <button
             role="switch"
             aria-checked={settings.enabled}
             disabled={switching}
             onClick={() => void toggleAutopilot()}
-            className={cn("inline-flex h-8 items-center gap-2 rounded-full border pl-1 pr-3 text-[13px] font-medium transition-colors disabled:opacity-60", settings.enabled ? "border-green-200 bg-green-50 text-green-900" : "border-zinc-200 bg-white text-zinc-600")}
+            title={settings.enabled ? "Routine emails are handled automatically. Click to pause." : "Paused: emails are still sorted, but people do every reply. Click to turn on."}
+            className={cn("inline-flex h-8 items-center gap-2 rounded-full pl-1 pr-3 text-[13px] font-medium transition-colors disabled:opacity-60", settings.enabled ? "bg-green-50 text-green-900 ring-1 ring-green-200" : "bg-amber-50 text-amber-900 ring-1 ring-amber-200")}
           >
-            <span className={cn("flex h-6 w-10 items-center rounded-full p-0.5 transition-colors", settings.enabled ? "justify-end bg-green-800" : "justify-start bg-zinc-300")}>
+            <span className={cn("flex h-6 w-10 items-center rounded-full p-0.5 transition-colors", settings.enabled ? "justify-end bg-green-700" : "justify-start bg-zinc-300")}>
               <span className="h-5 w-5 rounded-full bg-white shadow" />
             </span>
-            Autopilot {settings.enabled ? "on" : "off"}
+            Autopilot {settings.enabled ? "on" : "paused"}
           </button>
           <AgentChip agent={data.agent} />
-          <Button onClick={() => setRulesOpen(true)}>
-            <SlidersHorizontal className="h-3.5 w-3.5" /> Rules
-          </Button>
-          <Button variant={live ? "secondary" : "primary"} onClick={() => (streamDone && !live ? void restart() : setLive(!live))}>
+          <button onClick={() => setRulesOpen(true)} title="Autopilot rules: what it may do on its own" aria-label="Autopilot rules" className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 transition hover:border-zinc-300 hover:text-zinc-900">
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </button>
+          <Button variant={live ? "secondary" : "primary"} className="rounded-full" onClick={() => (streamDone && !live ? void restart() : setLive(!live))} title={`A scripted inbox of ${stream.total} emails, delivered one every few seconds`}>
             {live ? <Pause className="h-3.5 w-3.5" /> : streamDone ? <RotateCcw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            {live ? "Pause live inbox" : streamDone ? "Replay live inbox" : stream.cursor > 0 ? "Resume live inbox" : "Start live inbox"}
+            {live ? "Pause" : streamDone ? "Replay live inbox" : stream.cursor > 0 ? "Resume live inbox" : "Start live inbox"}
           </Button>
         </div>
       </div>
 
-      {!settings.enabled && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
-          <AlertTriangle className="h-4 w-4 shrink-0" /> Autopilot is off. Emails are still read, classified and turned into tickets, but every reply and closure is left to your team.
-        </div>
-      )}
-
       {empty ? (
-        <Card className="px-6 py-14 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-green-50 text-green-800">
-            <Bot className="h-6 w-6" />
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b3b22] via-[#125a32] to-[#1b7a44] px-6 py-14 text-center text-white">
+          <div aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-white/5" />
+          <div className="relative mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/20">
+            <Bot className="h-7 w-7" />
           </div>
-          <h2 className="mt-4 text-base font-semibold text-zinc-900">Autopilot is ready</h2>
-          <p className="mx-auto mt-1 max-w-md text-[13px] leading-relaxed text-zinc-500">
-            Start the live inbox to watch {stream.total} emails arrive one by one. Autopilot answers questions, approves small refunds, spots an outage and closes tickets, and stops only when a person is really needed.
-          </p>
-          <div className="mt-5 flex flex-wrap justify-center gap-2">
-            <Button variant="primary" onClick={() => setLive(true)}>
-              <Play className="h-3.5 w-3.5" /> Start live inbox
-            </Button>
-            <Button onClick={() => void loadSample().then(reload)}>
-              <Inbox className="h-3.5 w-3.5" /> Load 104 sample emails at once
-            </Button>
+          <h2 className="relative mt-4 text-2xl font-semibold tracking-tight">Autopilot is ready</h2>
+          <p className="relative mx-auto mt-1 max-w-md text-[14px] text-green-50/80">Watch {stream.total} emails arrive and get handled one by one.</p>
+          <div className="relative mt-6 flex flex-wrap justify-center gap-2">
+            <button onClick={() => setLive(true)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-white px-4 text-[14px] font-semibold text-green-900 shadow-sm transition hover:bg-green-50">
+              <Play className="h-4 w-4" /> Start live inbox
+            </button>
+            <button onClick={() => void loadSample().then(reload)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-white/10 px-4 text-[14px] font-medium text-white ring-1 ring-white/25 transition hover:bg-white/20">
+              <Inbox className="h-4 w-4" /> Load 104 at once
+            </button>
           </div>
-        </Card>
+        </section>
       ) : (
         <>
           <Hero stats={stats} working={working} live={live} stream={stream} progress={progress} />
-          <div className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+          <div className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
             <section aria-label="Needs you">
-              <div className="mb-2 flex items-baseline justify-between">
-                <h2 className="text-[13px] font-semibold text-zinc-900">
-                  Needs you <span className={cn("ml-1 rounded-full px-1.5 py-0.5 text-[11px] tabular", queue.length ? "bg-amber-100 text-amber-900" : "bg-zinc-100 text-zinc-500")}>{queue.length}</span>
+              <div className="mb-2.5 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-[15px] font-semibold text-zinc-900">
+                  Needs you
+                  <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold tabular", queue.length ? "bg-amber-100 text-amber-900" : "bg-zinc-100 text-zinc-500")}>{queue.length}</span>
                 </h2>
                 {queue.length > 0 && (
-                  <p className="hidden text-[11px] text-zinc-500 sm:block">
-                    <Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>A</Kbd> approve · <Kbd>D</Kbd> decline
-                  </p>
+                  <span className="group/kb relative hidden sm:block">
+                    <Keyboard className="h-4 w-4 text-zinc-400" aria-label="Keyboard shortcuts" />
+                    <span role="tooltip" className="pointer-events-none absolute right-0 top-full z-30 mt-1.5 whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 py-1.5 text-[11px] text-white opacity-0 shadow-lg transition group-hover/kb:opacity-100">
+                      J / K move · A approve · D decline
+                    </span>
+                  </span>
                 )}
               </div>
               {queue.length === 0 ? (
-                <Card className="flex flex-col items-center px-6 py-12 text-center">
-                  <CheckCircle2 className="h-8 w-8 text-green-700" />
-                  <p className="mt-3 text-sm font-medium text-zinc-800">Nothing needs you right now</p>
-                  <p className="mt-1 max-w-xs text-xs text-zinc-500">Autopilot is handling the inbox. Anything it is not sure about will appear here with its reasons.</p>
-                </Card>
+                <div className="flex flex-col items-center rounded-2xl border border-zinc-200 bg-white px-6 py-14 text-center">
+                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-green-50">
+                    <CheckCircle2 className="h-6 w-6 text-green-700" />
+                  </span>
+                  <p className="mt-3 text-[15px] font-semibold text-zinc-900">All clear</p>
+                  <p className="mt-0.5 text-[13px] text-zinc-500">Nothing needs you right now.</p>
+                </div>
               ) : (
                 <div className="space-y-3">
                   {queue.map((q, i) => (
@@ -322,19 +319,15 @@ export default function MissionControl() {
               )}
             </section>
 
-            <section aria-label="Autopilot activity" className="lg:sticky lg:top-4">
-              <h2 className="mb-2 text-[13px] font-semibold text-zinc-900">What autopilot did</h2>
-              <Card className="overflow-hidden">
+            <section aria-label="Autopilot activity">
+              <h2 className="mb-2.5 text-[15px] font-semibold text-zinc-900">What autopilot did</h2>
+              <div className="rounded-2xl border border-zinc-200 bg-white p-2">
                 {data.feed.length === 0 ? (
-                  <p className="px-4 py-10 text-center text-xs text-zinc-500">Nothing yet. Actions appear here as emails arrive.</p>
+                  <p className="px-4 py-10 text-center text-[13px] text-zinc-500">Actions appear here as emails arrive.</p>
                 ) : (
-                  <ul className="thin-scroll max-h-[calc(100vh-15rem)] divide-y divide-zinc-100 overflow-y-auto">
-                    {data.feed.map((f) => (
-                      <FeedRow key={f.id} f={f} nowMs={nowMs} busy={busyId === f.id} onUndo={() => void decide(f, "undo")} onOpen={() => f.ticketId && setDrawer(f.ticketId)} />
-                    ))}
-                  </ul>
+                  <Feed feed={data.feed} nowMs={nowMs} busyId={busyId} onUndo={(f) => void decide(f, "undo")} onOpen={(id) => setDrawer(id)} />
                 )}
-              </Card>
+              </div>
             </section>
           </div>
         </>
@@ -355,59 +348,77 @@ export default function MissionControl() {
   );
 }
 
-function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="rounded border border-zinc-200 bg-white px-1 font-sans text-[10px] font-medium text-zinc-600">{children}</kbd>;
+function Tip({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <span role="tooltip" className={cn("pointer-events-none absolute z-30 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-[11px] font-normal leading-snug text-white opacity-0 shadow-lg transition", className)}>
+      {children}
+    </span>
+  );
 }
 
 function Hero({ stats, working, live, stream, progress }: { stats: Overview["stats"]; working: boolean; live: boolean; stream: Overview["stream"]; progress: Overview["progress"] }) {
-  const rate = stats.automationRate;
+  const rate = stats.automationRate ?? 0;
   const share = stats.emailsHandled ? (stats.touchless / stats.emailsHandled) * 100 : 0;
+  const r = 52;
+  const c = 2 * Math.PI * r;
   const tiles = [
-    { label: "Replies sent", value: stats.repliesSent, note: "by autopilot, simulated send" },
-    { label: "Refunds approved", value: stats.refundsAuto, note: stats.refundsAuto ? `about $${stats.refundsAutoUsd} within policy` : "within the refund policy" },
-    { label: "Tickets closed", value: stats.autoResolved, note: "answered or confirmed fixed" },
-    { label: "Spam filtered", value: stats.spamFiltered, note: `${stats.followUpsMerged} follow-ups merged` },
+    { icon: MailCheck, label: "Replies sent", value: stats.repliesSent, note: "Sent by autopilot (simulated send)" },
+    { icon: ReceiptText, label: "Refunds", value: stats.refundsAuto, note: stats.refundsAuto ? `About $${stats.refundsAutoUsd} approved within the refund policy` : "Small refunds within policy are approved automatically" },
+    { icon: CheckCircle2, label: "Closed", value: stats.autoResolved, note: "Tickets answered or confirmed fixed" },
+    { icon: Ban, label: "Spam", value: stats.spamFiltered, note: `${stats.spamFiltered} spam filtered · ${stats.followUpsMerged} follow-ups merged into their ticket` },
   ];
   return (
-    <Card className="overflow-hidden">
-      <div className="grid gap-px bg-zinc-100 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
-        <div className="bg-white p-5">
-          <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
-            {working ? <Loader2 className="h-3.5 w-3.5 animate-spin text-green-800" /> : <Sparkles className="h-3.5 w-3.5 text-green-800" />}
-            {live ? `Live inbox: email ${Math.min(stream.cursor, stream.total)} of ${stream.total}` : progress.running ? `Reading ${Math.max(progress.total - progress.done, 1)} email${progress.total - progress.done === 1 ? "" : "s"}…` : "Handled with no person involved"}
+    <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b3b22] via-[#125a32] to-[#1b7a44] p-5 text-white shadow-sm md:p-6">
+      <div aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-white/5" />
+      <div aria-hidden className="pointer-events-none absolute -bottom-28 left-1/3 h-56 w-56 rounded-full bg-white/5" />
+      <div className="relative flex flex-col gap-6 md:flex-row md:items-center">
+        <div className="flex items-center gap-5">
+          <div className="relative h-32 w-32 shrink-0" role="img" aria-label={`${rate}% handled with no person`}>
+            <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
+              <circle cx="60" cy="60" r={r} fill="none" stroke="rgba(255,255,255,0.15)" strokeWidth="10" />
+              <circle cx="60" cy="60" r={r} fill="none" stroke="#fff" strokeWidth="10" strokeLinecap="round" strokeDasharray={`${(rate / 100) * c} ${c}`} className="transition-[stroke-dasharray] duration-700 ease-out" />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <span className="text-3xl font-semibold tracking-tight tabular">{stats.automationRate == null ? "—" : `${rate}%`}</span>
+              <span className="text-[10px] font-medium uppercase tracking-wider text-green-50/70">automated</span>
+            </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-3">
-            <span className="text-5xl font-semibold tracking-tight text-zinc-900 tabular">{rate == null ? "—" : `${rate}%`}</span>
-            <span className="text-[13px] leading-snug text-zinc-600">
-              <span className="font-semibold text-zinc-900 tabular">{stats.touchless}</span> of <span className="tabular">{stats.emailsHandled}</span> emails
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-green-50">
+              {working ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+              {live ? `Live · email ${Math.min(stream.cursor, stream.total)} of ${stream.total}` : progress.running ? "Reading emails…" : "Autopilot"}
+            </span>
+            <p className="mt-2.5 text-[22px] font-semibold leading-tight tracking-tight">
+              {stats.touchless} of {stats.emailsHandled} emails
               <br />
-              handled without a person
-            </span>
-          </div>
-          <div className="mt-4 flex h-2.5 gap-0.5 overflow-hidden rounded-full" role="img" aria-label={`${stats.touchless} emails handled automatically, ${stats.needsPerson} needed a person`}>
-            <div className="rounded-l-full bg-green-700 transition-all duration-500" style={{ width: `${share}%` }} />
-            <div className="flex-1 rounded-r-full bg-amber-300" />
-          </div>
-          <div className="mt-2 flex justify-between text-[11px] text-zinc-600">
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-green-700" /> Autopilot <span className="font-semibold tabular text-zinc-900">{stats.touchless}</span>
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-amber-300" /> Needed a person <span className="font-semibold tabular text-zinc-900">{stats.needsPerson}</span>
-            </span>
+              <span className="text-green-50/80">needed no person</span>
+            </p>
+            <div className="group/bar relative mt-3 flex h-2 w-56 max-w-full gap-0.5 overflow-hidden rounded-full" role="img" aria-label={`${stats.touchless} handled automatically, ${stats.needsPerson} needed a person`}>
+              <div className="rounded-l-full bg-white transition-all duration-500" style={{ width: `${share}%` }} />
+              <div className="flex-1 rounded-r-full bg-amber-300" />
+            </div>
+            <p className="mt-1.5 flex items-center gap-3 text-[11px] text-green-50/75">
+              <span className="flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-white" /> Autopilot {stats.touchless}
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-300" /> A person {stats.needsPerson}
+              </span>
+            </p>
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-px bg-zinc-100 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
+        <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
           {tiles.map((t) => (
-            <div key={t.label} className="bg-white p-4">
-              <div className="text-xs font-medium text-zinc-500">{t.label}</div>
-              <div className="mt-1 text-2xl font-semibold tabular text-zinc-900">{t.value}</div>
-              <div className="mt-0.5 text-[11px] leading-snug text-zinc-500">{t.note}</div>
+            <div key={t.label} className="group/t relative rounded-xl bg-white/10 p-3 ring-1 ring-white/10 transition hover:bg-white/15">
+              <t.icon className="h-4 w-4 text-green-100/80" aria-hidden />
+              <div className="mt-2 text-2xl font-semibold leading-none tabular">{t.value}</div>
+              <div className="mt-1 text-[12px] text-green-50/80">{t.label}</div>
+              <Tip className="left-1/2 top-full mt-1.5 w-48 -translate-x-1/2 group-hover/t:opacity-100">{t.note}</Tip>
             </div>
           ))}
         </div>
       </div>
-    </Card>
+    </section>
   );
 }
 
@@ -415,7 +426,7 @@ function KindChip({ kind }: { kind: string }) {
   const k = kindOf(kind);
   const Icon = k.icon;
   return (
-    <span className={cn("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset", TONE[k.tone])}>
+    <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset", TONE[k.tone])}>
       <Icon className="h-3 w-3" /> {k.label}
     </span>
   );
@@ -445,104 +456,139 @@ function QueueCard({ q, nowMs, selected, busy, onSelect, onDecide, onOpen }: { q
     }
   }
 
+  const name = q.customerName ?? q.customerEmail ?? "Unknown sender";
+  const critical = q.kind === "critical_alert" || q.priority === "critical";
+  // The headline reason skips scoring steps like "Base for bug report: medium." and shows the one that decided it.
+  const lead = q.reasons.find((r) => !/^base for /i.test(r)) ?? q.reasons[0];
   return (
-    <div ref={ref} onClick={onSelect} className={cn("rounded-lg border bg-white transition-shadow", selected ? "border-green-700 shadow-[0_0_0_3px_rgba(21,128,61,0.12)]" : "border-zinc-200")}>
+    <div
+      ref={ref}
+      onClick={onSelect}
+      className={cn("relative rounded-2xl border bg-white transition-shadow", selected ? "border-green-700 shadow-[0_0_0_3px_rgba(21,128,61,0.12)]" : "border-zinc-200 hover:shadow-md")}
+    >
+      {critical && <span aria-hidden className="absolute inset-y-3 left-0 w-1 rounded-r-full bg-red-700" />}
       <div className="p-4">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="flex items-center gap-2">
           <KindChip kind={q.kind} />
-          {q.priority && (q.priority === "critical" || q.priority === "high") && q.kind !== "critical_alert" && <PriorityBadge value={q.priority} />}
-          <span className="inline-flex items-center gap-1 text-xs text-zinc-600">
-            <UserRound className="h-3 w-3" /> {q.customerName ?? q.customerEmail ?? "Unknown sender"}
-          </span>
-          {q.ticketLabel && (
-            <button onClick={onOpen} className="font-mono text-[11px] text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline">
-              {q.ticketLabel}
-            </button>
+          {q.priority && (q.priority === "critical" || q.priority === "high") && q.kind !== "critical_alert" && (
+            <span className="rounded-full px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-white" style={{ background: URGENCY_COLOR[q.priority] }}>
+              {q.priority}
+            </span>
           )}
           <span className="ml-auto text-[11px] text-zinc-400">{fmtRelative(q.createdAt, nowMs)}</span>
         </div>
-        <h3 className="mt-2 text-sm font-semibold leading-snug text-zinc-900">{q.title}</h3>
+        <h3 className="mt-2 text-[15px] font-semibold leading-snug text-zinc-900">{q.title}</h3>
+        <div className="mt-1 flex items-center gap-1.5 text-[12px] text-zinc-500">
+          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-100 text-[9px] font-semibold text-zinc-600" aria-hidden>
+            {initials(name)}
+          </span>
+          <span className="truncate">{name}</span>
+          {q.ticketLabel && (
+            <button onClick={onOpen} className="shrink-0 rounded-md bg-green-50 px-1.5 py-px font-mono text-[11px] font-medium text-green-800 hover:bg-green-100">
+              {q.ticketLabel}
+            </button>
+          )}
+        </div>
 
-        <div className="mt-2.5 rounded-md bg-amber-50/70 px-3 py-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-900">Why autopilot stopped</div>
-          <ul className="mt-1 space-y-0.5 text-xs leading-relaxed text-amber-950">
-            {q.reasons.map((r, i) => (
-              <li key={i} className="flex gap-1.5">
-                <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-amber-700" />
-                {r}
-              </li>
-            ))}
-          </ul>
+        <div className="group/why relative mt-3">
+          <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-[12px] text-amber-950">
+            <CircleHelp className="mt-px h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="line-clamp-1">{lead ?? "Autopilot wants a person to decide."}</span>
+            </span>
+            {(q.reasons.length > 1 || q.emailPreview) && <span className="shrink-0 text-[11px] font-medium text-amber-700">More</span>}
+          </div>
+          {(q.reasons.length > 1 || q.emailPreview) && (
+            <Tip className="inset-x-0 top-full mt-1.5 p-3 text-[12px] group-hover/why:opacity-100 group-hover/why:delay-200">
+              <span className="block text-[10px] font-semibold uppercase tracking-wide text-zinc-400">Why autopilot stopped</span>
+              <span className="mt-1 block space-y-0.5">
+                {q.reasons.map((r, i) => (
+                  <span key={i} className="block">
+                    · {r}
+                  </span>
+                ))}
+              </span>
+              {q.emailPreview && (
+                <span className="mt-2 block border-t border-white/10 pt-2 text-zinc-300">
+                  <span className="font-medium text-white">{q.emailSubject}</span> — {q.emailPreview}
+                </span>
+              )}
+            </Tip>
+          )}
         </div>
 
         {q.facts.length > 0 && (
-          <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
             {q.facts.map((f) => (
-              <div key={f.label}>
-                <dt className="text-zinc-500">{f.label}</dt>
-                <dd className="font-medium text-zinc-900">{f.value}</dd>
-              </div>
+              <span key={f.label} className="inline-flex items-baseline gap-1 rounded-lg bg-zinc-50 px-2 py-1 text-[11px] ring-1 ring-inset ring-zinc-200">
+                <span className="text-zinc-500">{f.label}</span>
+                <span className="font-semibold text-zinc-900">{f.value}</span>
+              </span>
             ))}
-          </dl>
-        )}
-
-        {q.emailPreview && (
-          <blockquote className="mt-2.5 border-l-2 border-zinc-200 pl-3 text-xs leading-relaxed text-zinc-600">
-            <span className="font-medium text-zinc-800">{q.emailSubject}</span>
-            <br />
-            {q.emailPreview}
-          </blockquote>
+          </div>
         )}
 
         {q.editable && (
           <div className="mt-3">
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-700">{q.needsText ? "Your reply" : "Reply that will be sent"}</span>
-              <span className="flex gap-1">
-                {q.ticketId && (
-                  <Button size="sm" variant="ghost" onClick={() => void writeWithAi()} loading={writing} disabled={q.locked}>
-                    {!writing && <Sparkles className="h-3 w-3" />} Write with AI
-                  </Button>
-                )}
-                {!q.needsText && (
-                  <Button size="sm" variant="ghost" onClick={() => setEditing(!editing)}>
-                    {editing ? "Done" : "Edit"}
-                  </Button>
-                )}
-              </span>
-            </div>
             {editing ? (
-              <Textarea rows={7} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your reply, or let the AI draft one for you to check." disabled={q.locked} />
+              <>
+                <Textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your reply, or let the AI draft one." disabled={q.locked} />
+                <div className="mt-1 flex justify-end gap-1">
+                  {q.ticketId && (
+                    <Button size="sm" variant="ghost" onClick={() => void writeWithAi()} loading={writing} disabled={q.locked}>
+                      {!writing && <Sparkles className="h-3 w-3" />} Write with AI
+                    </Button>
+                  )}
+                  {!q.needsText && (
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                      Done
+                    </Button>
+                  )}
+                </div>
+              </>
             ) : (
-              <p className="max-h-24 overflow-hidden whitespace-pre-line rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs leading-relaxed text-zinc-700 [mask-image:linear-gradient(to_bottom,black_60%,transparent)]">{body}</p>
+              <button onClick={() => setEditing(true)} disabled={q.locked} className="group/reply relative block w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-left transition hover:border-zinc-300" title="Click to edit the reply">
+                <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-400">
+                  <MailCheck className="h-3 w-3" /> Reply
+                  <PenLine className="ml-auto h-3 w-3 opacity-0 transition group-hover/reply:opacity-100" />
+                </span>
+                <span className="mt-0.5 line-clamp-2 whitespace-pre-line text-[12px] leading-relaxed text-zinc-700">{body}</span>
+              </button>
             )}
           </div>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-zinc-100 bg-zinc-50/60 px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-t border-zinc-100 px-4 py-2.5">
         {q.locked ? (
-          <span className="text-xs text-zinc-600">With Operations: switch to the Operations team to decide this one.</span>
+          <span className="inline-flex items-center gap-1.5 text-[12px] text-zinc-500">
+            <Lock className="h-3.5 w-3.5" /> With Operations
+          </span>
         ) : (
           <>
-            <Button variant="primary" loading={busy} disabled={q.editable && !body.trim()} onClick={() => void onDecide(q, "approve", q.editable ? body : undefined)}>
+            <Button variant="primary" className="rounded-full" loading={busy} disabled={q.editable && !body.trim()} onClick={() => void onDecide(q, "approve", q.editable ? body : undefined)}>
               {q.approveLabel}
             </Button>
             {q.declineLabel && (
-              <Button disabled={busy} onClick={() => void onDecide(q, "decline")}>
+              <Button className="rounded-full" disabled={busy} onClick={() => void onDecide(q, "decline")}>
                 {q.declineLabel}
               </Button>
             )}
           </>
         )}
         {q.ticketId && (
-          <Button variant="ghost" className="ml-auto" onClick={onOpen}>
-            Open ticket
-          </Button>
+          <button onClick={onOpen} className="ml-auto inline-flex items-center gap-1 text-[12px] font-medium text-zinc-500 hover:text-zinc-900">
+            Open ticket <ChevronRight className="h-3.5 w-3.5" />
+          </button>
         )}
       </div>
     </div>
   );
+}
+
+function initials(name: string) {
+  const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "?") + (parts[1]?.[0] ?? "")).toUpperCase();
 }
 
 /** Shows whether an AI agent is working this inbox over MCP; links to Settings to connect one. */
@@ -551,67 +597,86 @@ function AgentChip({ agent }: { agent: Overview["agent"] }) {
   return (
     <Link
       href="/settings#agents"
-      title={live ? `"${agent!.name}" called ResolveIQ in the last 10 minutes` : "Let Claude Code, Cursor or Claude Desktop work this inbox"}
-      className={cn("inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[13px] font-medium transition-colors", live ? "border-violet-200 bg-violet-50 text-violet-900 hover:bg-violet-100" : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50")}
+      title={live ? `"${agent!.name}" called ResolveIQ in the last 10 minutes` : "Connect Claude Code, Cursor or Claude Desktop to work this inbox"}
+      aria-label={live ? `Agent connected: ${agent!.name}` : "Connect an AI agent"}
+      className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium transition-colors", live ? "border-violet-200 bg-violet-50 text-violet-900 hover:bg-violet-100" : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-900")}
     >
       {live ? <span className="h-2 w-2 animate-pulse rounded-full bg-violet-600" /> : <Bot className="h-3.5 w-3.5" />}
-      {live ? `Agent connected: ${agent!.name}` : "Connect AI agent"}
+      {live ? agent!.name : "Agent"}
     </Link>
   );
 }
 
+const FEED_PAGE = 15;
+
+function Feed({ feed, nowMs, busyId, onUndo, onOpen }: { feed: FeedItem[]; nowMs: number; busyId: number | null; onUndo: (f: FeedItem) => void; onOpen: (ticketId: number) => void }) {
+  const [shown, setShown] = useState(FEED_PAGE);
+  return (
+    <>
+      <ol className="relative">
+        <span aria-hidden className="absolute bottom-4 left-[21px] top-4 w-px bg-zinc-200" />
+        {feed.slice(0, shown).map((f) => (
+          <FeedRow key={f.id} f={f} nowMs={nowMs} busy={busyId === f.id} onUndo={() => onUndo(f)} onOpen={() => f.ticketId && onOpen(f.ticketId)} />
+        ))}
+      </ol>
+      {feed.length > shown && (
+        <button onClick={() => setShown(shown + FEED_PAGE)} className="mt-1 w-full rounded-xl py-2 text-[12px] font-medium text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-900">
+          Show {Math.min(FEED_PAGE, feed.length - shown)} more
+        </button>
+      )}
+    </>
+  );
+}
+
 function FeedRow({ f, nowMs, busy, onUndo, onOpen }: { f: FeedItem; nowMs: number; busy: boolean; onUndo: () => void; onOpen: () => void }) {
-  const [open, setOpen] = useState(false);
   const k = kindOf(f.kind);
   const Icon = k.icon;
   const byPerson = f.decidedBy && f.decidedBy !== "autopilot";
   return (
-    <li className={cn("px-3.5 py-2.5", f.status === "undone" && "opacity-60")}>
-      <div className="flex items-start gap-2.5">
-        <span className={cn("mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ring-1 ring-inset", TONE[k.tone])}>
-          <Icon className="h-3.5 w-3.5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-start gap-1 text-left">
-            <span className={cn("flex-1 text-[13px] leading-snug text-zinc-900", f.status === "undone" && "line-through")}>{f.title}</span>
-            <ChevronDown className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform", open && "rotate-180")} />
-          </button>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-zinc-500">
-            <span>{fmtRelative(f.decidedAt ?? f.createdAt, nowMs)}</span>
-            {f.customerName && <span>· {f.customerName}</span>}
-            {f.ticketLabel && (
-              <button onClick={onOpen} className="font-mono underline-offset-2 hover:text-zinc-900 hover:underline">
-                {f.ticketLabel}
-              </button>
-            )}
-            {f.status === "undone" ? <span className="font-medium text-zinc-600">· undone</span> : byPerson ? <span className="font-medium text-zinc-700">· {f.status === "declined" ? "declined" : "approved"} by {f.decidedBy === "operations" ? "Operations" : "Support"}
-                {f.decidedVia && (
-                  <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-violet-50 px-1 py-px font-medium text-violet-800 ring-1 ring-inset ring-violet-200">
-                    <Bot className="h-3 w-3" /> via {f.decidedVia}
-                  </span>
-                )}
-              </span> : null}
-          </div>
-          {open && (
-            <div className="mt-2 space-y-2">
-              <ul className="space-y-0.5 text-xs leading-relaxed text-zinc-600">
-                {f.reasons.map((r, i) => (
-                  <li key={i} className="flex gap-1.5">
-                    <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-                    {r}
-                  </li>
-                ))}
-              </ul>
-              {f.reply && <p className="whitespace-pre-line rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-xs leading-relaxed text-zinc-700">{f.reply}</p>}
-              {f.canUndo && (
-                <Button size="sm" loading={busy} onClick={onUndo}>
-                  {!busy && <Undo2 className="h-3 w-3" />} {f.kind === "spam_filtered" ? "Not spam: create a ticket" : "Undo"}
-                </Button>
-              )}
-            </div>
+    <li className={cn("group/f relative flex items-start gap-3 rounded-xl px-2.5 py-2 transition hover:bg-zinc-50", f.status === "undone" && "opacity-60")}>
+      <span className={cn("relative z-10 mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ring-2 ring-white", TONE[k.tone])}>
+        <Icon className="h-3 w-3" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <button onClick={onOpen} className={cn("block w-full text-left text-[13px] leading-snug text-zinc-900", f.status === "undone" && "line-through")}>
+          {f.title}
+        </button>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-400">
+          <span>{fmtRelative(f.decidedAt ?? f.createdAt, nowMs)}</span>
+          {f.customerName && <span>· {f.customerName}</span>}
+          {f.status === "undone" ? (
+            <span className="font-medium text-zinc-600">· undone</span>
+          ) : byPerson ? (
+            <span className="font-medium text-zinc-600">· {f.status === "declined" ? "declined" : "approved"} by {f.decidedBy === "operations" ? "Operations" : "Support"}</span>
+          ) : null}
+          {f.decidedVia && (
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-violet-50 px-1.5 py-px font-medium text-violet-800 ring-1 ring-inset ring-violet-200">
+              <Bot className="h-3 w-3" /> via {f.decidedVia}
+            </span>
           )}
         </div>
       </div>
+      {f.canUndo && (
+        <button
+          onClick={onUndo}
+          disabled={busy}
+          title={f.kind === "spam_filtered" ? "Not spam: create a ticket" : "Undo this action"}
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 text-[11px] font-medium text-zinc-600 opacity-0 transition hover:border-zinc-300 hover:text-zinc-900 focus-visible:opacity-100 group-hover/f:opacity-100 pointer-coarse:opacity-100 disabled:opacity-50"
+        >
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Undo2 className="h-3 w-3" />}
+          {f.kind === "spam_filtered" ? "Not spam" : "Undo"}
+        </button>
+      )}
+      {(f.reasons.length > 0 || f.reply) && (
+        <Tip className="left-11 right-2 top-full -mt-1 p-3 text-[12px] group-hover/f:opacity-100 group-hover/f:delay-500">
+          {f.reasons.map((r, i) => (
+            <span key={i} className="block">
+              · {r}
+            </span>
+          ))}
+          {f.reply && <span className={cn("line-clamp-4 block whitespace-pre-line text-zinc-300", f.reasons.length > 0 && "mt-2 border-t border-white/10 pt-2")}>{f.reply}</span>}
+        </Tip>
+      )}
     </li>
   );
 }

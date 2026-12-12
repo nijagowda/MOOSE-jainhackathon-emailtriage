@@ -28,36 +28,28 @@ const ICON: Record<string, { icon: typeof Send; cls: string }> = {
 /** "Recent updates": a short timeline of what happened to bugs handed to the Operations team. */
 export function OpsUpdatesList({ updates, nowMs, limit, onSelectIncident }: { updates: OpsUpdate[]; nowMs: number; limit?: number; onSelectIncident?: (id: number) => void }) {
   const list = limit ? updates.slice(0, limit) : updates;
-  if (!list.length) return <p className="px-4 py-6 text-center text-xs text-zinc-500">No updates yet. When several customers report the same bug, it&apos;s sent to Operations and every step shows up here.</p>;
+  if (!list.length) return <p className="px-4 py-8 text-center text-[13px] text-zinc-500">No updates yet.</p>;
   return (
-    <ol className="divide-y divide-zinc-100">
+    <ol className="relative">
+      <span aria-hidden className="absolute bottom-4 left-[21px] top-4 w-px bg-zinc-200" />
       {list.map((u) => {
         const meta = ICON[u.kind] ?? { icon: Wrench, cls: "bg-zinc-100 text-zinc-700" };
         const Icon = meta.icon;
+        const who = u.actor === "system" ? "ResolveIQ" : u.actor === "operations" ? "Operations" : "Support";
         return (
-          <li key={u.id} className="flex gap-2.5 px-4 py-2.5">
-            <span className={cn("mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full", meta.cls)}>
-              <Icon className="h-3.5 w-3.5" />
+          <li key={u.id} className="relative flex gap-3 rounded-xl px-2.5 py-2 transition hover:bg-zinc-50" title={`${who}${u.incidentLabel ? ` · ${u.incidentLabel}` : ""}`}>
+            <span className={cn("relative z-10 mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ring-2 ring-white", meta.cls)}>
+              <Icon className="h-3 w-3" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[12.5px] leading-snug text-zinc-800">{u.message}</p>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-500">
-                <span>{fmtRelative(u.createdAt, nowMs)}</span>
-                {u.incidentLabel && (
-                  <>
-                    <span aria-hidden>·</span>
-                    {onSelectIncident && u.incidentId ? (
-                      <button className="font-mono text-green-800 hover:underline" onClick={() => onSelectIncident(u.incidentId!)}>
-                        {u.incidentLabel}
-                      </button>
-                    ) : (
-                      <span className="font-mono">{u.incidentLabel}</span>
-                    )}
-                  </>
-                )}
-                <span aria-hidden>·</span>
-                <span>{u.actor === "system" ? "ResolveIQ" : u.actor === "operations" ? "Operations" : "Support"}</span>
-              </div>
+              {onSelectIncident && u.incidentId ? (
+                <button className="block text-left text-[13px] leading-snug text-zinc-800 hover:text-zinc-950" onClick={() => onSelectIncident(u.incidentId!)}>
+                  {u.message}
+                </button>
+              ) : (
+                <p className="text-[13px] leading-snug text-zinc-800">{u.message}</p>
+              )}
+              <div className="mt-0.5 text-[11px] text-zinc-400">{fmtRelative(u.createdAt, nowMs)}</div>
             </div>
           </li>
         );

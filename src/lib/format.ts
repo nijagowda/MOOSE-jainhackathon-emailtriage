@@ -17,6 +17,10 @@ export const STATUS_LABEL: Record<Status, string> = {
 };
 export const STATUSES: Status[] = ["new", "draft_ready", "ticket_created", "resolved"];
 export const URGENCY_ORDER: Urgency[] = ["critical", "high", "medium", "low"];
+/** Email types are identities: one fixed hue each (checked with the dataviz palette validator), always shown beside the name. */
+export const CATEGORY_COLOR: Record<Category, string> = { bug_report: "#257de0", refund_request: "#f47230", general_inquiry: "#00b894", spam: "#a1a1aa" };
+/** Urgency is ordered: one hue from light (low) to dark (critical), validated as an ordinal ramp. */
+export const URGENCY_COLOR: Record<Urgency, string> = { low: "#f0a07a", medium: "#e56a4a", high: "#c93a2e", critical: "#8f1d1d" };
 export const DEPARTMENT_LABEL: Record<string, string> = {
   engineering: "Engineering",
   finance: "Finance",

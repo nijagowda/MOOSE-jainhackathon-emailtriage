@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertCircle, ClipboardPaste, Code2, EyeOff, FileUp, GitMerge, Inbox, Loader2, RefreshCw, ShieldAlert, X } from "lucide-react";
-import { Button, Card, Dialog, EmptyState, ErrorBanner, Input, Label, PageHeader, Select, Skeleton, Textarea } from "@/components/ui";
+import { AlertCircle, CheckCircle2, ClipboardPaste, Code2, CornerDownRight, EyeOff, FileUp, GitMerge, Inbox, Loader2, RefreshCw, Search, ShieldAlert, X } from "lucide-react";
+import { Button, Dialog, EmptyState, ErrorBanner, Input, Label, PageHeader, Select, Skeleton, Textarea } from "@/components/ui";
 import { Tag } from "@/components/badges";
 import { api, useApi } from "@/lib/api";
 import { notifyDataChanged } from "@/lib/ops";
-import { CATEGORY_LABEL, cn, fmtRelative, type Category, type Urgency } from "@/lib/format";
+import { CATEGORY_COLOR, CATEGORY_LABEL, URGENCY_COLOR, cn, fmtRelative, type Category, type Urgency } from "@/lib/format";
 
 interface EmailItem {
   id: number;
@@ -129,22 +129,31 @@ export default function InboxPage() {
   }
 
   const p = data?.progress;
+  const all = data?.emails ?? [];
+  const catCount = (c: string) => all.filter((e) => e.analysis?.category === c).length;
+  const attention = (
+    [
+      ["needs_review", "Needs your decision", counts.needs_review ?? 0],
+      ["failed", "Couldn't read", counts.failed ?? 0],
+      ["pending", "Waiting", (counts.pending ?? 0) + (counts.processing ?? 0)],
+    ] as Array<[EmailItem["status"], string, number]>
+  ).filter(([k, , n]) => n > 0 || status === k);
+
   return (
     <div>
       <PageHeader
         title="Inbox"
-        description="Every email that came in, what ResolveIQ understood from it, and which ticket it went to. Click an email to see why."
         actions={
           <>
-            <Button variant="secondary" onClick={() => setPasteOpen(true)}>
-              <ClipboardPaste className="h-3.5 w-3.5" /> Paste an email
+            <Button variant="secondary" onClick={() => setPasteOpen(true)} title="Paste a single raw email">
+              <ClipboardPaste className="h-3.5 w-3.5" /> Paste
             </Button>
             <Button variant="secondary" loading={busy === "upload"} onClick={() => fileRef.current?.click()} title="A CSV or JSON file of emails (up to 10 MB)">
-              <FileUp className="h-3.5 w-3.5" /> Upload a file
+              <FileUp className="h-3.5 w-3.5" /> Upload
             </Button>
             <input ref={fileRef} type="file" accept=".csv,.json,application/json,text/csv" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
-            <Button variant="primary" loading={busy === "sample"} onClick={() => run("sample", () => api<IngestSummary>("/api/emails/sample", { method: "POST" }), (s) => showSummary(s, "Sample inbox"))}>
-              <Inbox className="h-3.5 w-3.5" /> Load sample inbox
+            <Button variant="primary" loading={busy === "sample"} onClick={() => run("sample", () => api<IngestSummary>("/api/emails/sample", { method: "POST" }), (s) => showSummary(s, "Sample inbox"))} title="104 realistic emails with follow-ups, duplicates and an outage">
+              <Inbox className="h-3.5 w-3.5" /> Load sample
             </Button>
           </>
         }
@@ -153,117 +162,77 @@ export default function InboxPage() {
       {error && <ErrorBanner message={error} onRetry={reload} />}
 
       {p?.running && (
-        <div className="mb-3 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">
-          <div className="flex items-center gap-2">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading and sorting emails: {p.done + p.failed} of {p.total} done. Tickets appear on the board as each one finishes.
-          </div>
-          <div className="mt-1.5 h-1 overflow-hidden rounded bg-green-100">
-            <div className="h-full bg-green-800 transition-all" style={{ width: `${p.total ? ((p.done + p.failed) / p.total) * 100 : 0}%` }} />
+        <div className="mb-3 flex items-center gap-3 rounded-xl border border-green-200 bg-green-50 px-4 py-2.5 text-[13px] text-green-900">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+          <span className="shrink-0 tabular">
+            Reading {p.done + p.failed} of {p.total}
+          </span>
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-green-100">
+            <div className="h-full rounded-full bg-green-700 transition-all" style={{ width: `${p.total ? ((p.done + p.failed) / p.total) * 100 : 0}%` }} />
           </div>
         </div>
       )}
 
       {summary && (
-        <Card className="mb-3">
-          <div className="flex items-start justify-between gap-3 px-4 py-3 text-[13px]">
-            <div className="space-y-1">
-              <div className="font-medium">
-                {summary.accepted} new {summary.accepted === 1 ? "email" : "emails"} added
-              </div>
-              <div className="text-zinc-600">
-                {summary.received} received · {summary.duplicates.length} exact {summary.duplicates.length === 1 ? "copy was" : "copies were"} ignored because we already had {summary.duplicates.length === 1 ? "it" : "them"}
-                {summary.invalid.length > 0 && <span className="text-red-700"> · {summary.invalid.length} couldn&apos;t be read</span>}
-              </div>
-              {summary.duplicates.slice(0, 4).map((d) => (
-                <div key={d.index} className="text-xs text-zinc-500">
-                  Row {d.index + 1} “{d.subject}” is the same as email #{d.originalEmailId} (same {d.matchedOn.replace("_", " ")})
-                </div>
-              ))}
-              {[...(summary.parseErrors ?? []), ...summary.invalid.slice(0, 6).map((i) => `Row ${i.index + 1}: ${i.errors.join("; ")}`)].map((m, i) => (
-                <div key={i} className="text-xs text-red-700">
-                  {m}
-                </div>
-              ))}
-            </div>
-            <Button variant="ghost" size="icon" onClick={() => setSummary(null)} aria-label="Dismiss">
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {(counts.needs_review ?? 0) > 0 && status !== "needs_review" && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[13px]">
-          <GitMerge className="h-4 w-4 shrink-0 text-amber-700" aria-hidden />
-          <span className="min-w-0 flex-1 text-zinc-800">
-            <b className="font-semibold">
-              {counts.needs_review} {counts.needs_review === 1 ? "email needs" : "emails need"} your decision.
-            </b>{" "}
-            ResolveIQ isn&apos;t sure which ticket {counts.needs_review === 1 ? "it belongs" : "they belong"} to, so it asks instead of guessing.
+        <div className="mb-3 flex items-center gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-[13px]">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" />
+          <span className="group relative min-w-0 flex-1 text-zinc-800">
+            <b className="font-semibold">{summary.accepted} added</b>
+            <span className="text-zinc-500">
+              {" "}
+              · {summary.duplicates.length} copies ignored{summary.invalid.length > 0 && <span className="text-red-700"> · {summary.invalid.length} couldn&apos;t be read</span>}
+            </span>
+            {(summary.duplicates.length > 0 || summary.invalid.length > 0 || (summary.parseErrors?.length ?? 0) > 0) && (
+              <span className="pointer-events-none absolute left-0 top-full z-30 mt-2 w-[28rem] max-w-[80vw] rounded-lg border border-zinc-200 bg-white p-3 text-[12px] text-zinc-600 opacity-0 shadow-xl transition group-hover:opacity-100">
+                {summary.duplicates.slice(0, 4).map((d) => (
+                  <span key={d.index} className="block">
+                    Row {d.index + 1} “{d.subject}” is the same as email #{d.originalEmailId} (same {d.matchedOn.replace("_", " ")})
+                  </span>
+                ))}
+                {[...(summary.parseErrors ?? []), ...summary.invalid.slice(0, 6).map((i) => `Row ${i.index + 1}: ${i.errors.join("; ")}`)].map((m, i) => (
+                  <span key={i} className="block text-red-700">
+                    {m}
+                  </span>
+                ))}
+              </span>
+            )}
           </span>
-          <Button size="sm" variant="primary" onClick={() => setStatus("needs_review")}>
-            Show {counts.needs_review === 1 ? "it" : "them"}
+          <Button variant="ghost" size="icon" onClick={() => setSummary(null)} aria-label="Dismiss">
+            <X className="h-4 w-4" />
           </Button>
         </div>
       )}
 
-      <Card>
-        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show emails">
-            {(
-              [
-                ["", "All", data?.emails.length ?? 0],
-                ["needs_review", "Needs your decision", counts.needs_review ?? 0],
-                ["failed", "Couldn't read", counts.failed ?? 0],
-                ["pending", "Waiting", (counts.pending ?? 0) + (counts.processing ?? 0)],
-              ] as Array<["" | EmailItem["status"], string, number]>
-            )
-              .filter(([k, , n]) => k === "" || n > 0 || status === k)
-              .map(([k, label, n]) => (
-                <button
-                  key={k || "all"}
-                  aria-pressed={status === k}
-                  onClick={() => setStatus(k)}
-                  className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium", status === k ? "border-green-800 bg-green-800 text-white" : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300")}
-                >
-                  {label} <span className={cn("tabular", status === k ? "text-white/80" : "text-zinc-400")}>{n}</span>
-                </button>
-              ))}
+      <div className="rounded-2xl border border-zinc-200 bg-white">
+        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 px-3 py-2.5">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Type of email">
+            <FilterChip active={!cat && !status} onClick={() => { setCat(""); setStatus(""); }} label="All" n={all.length} />
+            {(Object.keys(CATEGORY_LABEL) as Category[]).map((c) => (
+              <FilterChip key={c} active={cat === c} onClick={() => setCat(cat === c ? "" : c)} label={CATEGORY_LABEL[c]} n={catCount(c)} dot={CATEGORY_COLOR[c]} />
+            ))}
+            {attention.length > 0 && <span className="mx-1 h-5 w-px bg-zinc-200" aria-hidden />}
+            {attention.map(([k, label, n]) => (
+              <FilterChip key={k} active={status === k} onClick={() => setStatus(status === k ? "" : k)} label={label} n={n} warn />
+            ))}
           </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <div className="w-60">
-              <Input placeholder="Search by sender, subject or ticket…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search emails" />
-            </div>
-            <Select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Type of email">
-              <option value="">Any type of email</option>
-              {Object.entries(CATEGORY_LABEL).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </Select>
+          <div className="ml-auto flex items-center gap-2">
             {(counts.failed ?? 0) > 0 && (
               <Button size="sm" variant="danger" loading={busy === "retry"} onClick={() => run("retry", () => api<{ requeued: number }>("/api/emails/process", { method: "POST" }), (r) => toast.success(`Trying ${r.requeued} emails again`))}>
-                <RefreshCw className="h-3.5 w-3.5" /> Try {counts.failed} again
+                <RefreshCw className="h-3.5 w-3.5" /> Retry {counts.failed}
               </Button>
             )}
+            <label className="relative block w-56">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" aria-hidden />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search"
+                aria-label="Search emails"
+                className="h-8 w-full rounded-full border border-zinc-200 bg-zinc-50 pl-8 pr-3 text-[13px] outline-none transition placeholder:text-zinc-400 focus:border-green-700 focus:bg-white"
+              />
+            </label>
           </div>
         </div>
-        {(q || cat || status) && (
-          <div className="border-b border-zinc-100 px-3 py-1.5 text-[12px] text-zinc-500">
-            Showing {emails.length} of {data?.emails.length ?? 0} emails.{" "}
-            <button
-              onClick={() => {
-                setQ("");
-                setCat("");
-                setStatus("");
-              }}
-              className="font-medium text-green-800 hover:underline"
-            >
-              Show all
-            </button>
-          </div>
-        )}
 
         {loading && !data ? (
           <div className="space-y-2 p-3">
@@ -272,79 +241,23 @@ export default function InboxPage() {
             ))}
           </div>
         ) : emails.length === 0 ? (
-          <EmptyState icon={<Inbox className="h-10 w-10" />} title={data?.emails.length ? "No emails match these filters" : "Inbox is empty"}>
-            {data?.emails.length ? "Try a different search, or show all emails." : "Use the buttons above: load the sample inbox to try ResolveIQ, paste a single email, or upload a CSV or JSON file of emails."}
+          <EmptyState icon={<Inbox className="h-10 w-10" />} title={all.length ? "No emails match" : "Inbox is empty"}>
+            {all.length ? (
+              <button onClick={() => { setQ(""); setCat(""); setStatus(""); }} className="font-medium text-green-800 hover:underline">
+                Show all emails
+              </button>
+            ) : (
+              "Load the sample, paste an email or upload a file."
+            )}
           </EmptyState>
         ) : (
-          <div className="divide-y divide-zinc-100">
+          <ul className="p-1.5">
             {emails.map((e) => (
-              <div key={e.id} className={cn("px-3 py-2.5", e.status === "needs_review" && "bg-amber-50/40")}>
-                <div className="flex items-start gap-3">
-                  <div className="w-24 shrink-0 pt-0.5">
-                    <div className="text-[11px] text-zinc-500 tabular">{data && fmtRelative(e.receivedAt, data.serverNow)}</div>
-                    {e.status !== "processed" && (
-                      <div className={cn("mt-0.5 flex items-center gap-1 text-[11px] font-medium", STATUS_META[e.status].cls)}>
-                        {e.status === "processing" || e.status === "pending" ? <Loader2 className="h-3 w-3 animate-spin" /> : e.status === "failed" ? <AlertCircle className="h-3 w-3" /> : <GitMerge className="h-3 w-3" />}
-                        {STATUS_META[e.status].label}
-                      </div>
-                    )}
-                  </div>
-                  <button className="min-w-0 flex-1 text-left" onClick={() => setDetail(e)}>
-                    <div className="flex items-center gap-2 text-[13px]">
-                      <span className="truncate font-medium text-zinc-900">{e.fromName ?? e.fromEmail}</span>
-                      <span className="truncate text-[13px] text-zinc-700">{e.subject || "(no subject)"}</span>
-                    </div>
-                    <div className="truncate text-[12px] text-zinc-500">{e.analysis?.summary ?? e.preview}</div>
-                    {e.analysis && (
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {e.analysis.isFollowUp && <Tag>Follow-up</Tag>}
-                        {e.analysis.sentiment === "negative" && <Tag>Upset</Tag>}
-                        {e.duplicatesSuppressed > 0 && <Tag>{e.duplicatesSuppressed === 1 ? "Duplicate copy ignored" : `${e.duplicatesSuppressed} duplicate copies ignored`}</Tag>}
-                        {e.analysis.injectionSuspected && (
-                          <Tag tone="red">
-                            <ShieldAlert className="mr-0.5 inline h-3 w-3" /> Hidden instructions ignored
-                          </Tag>
-                        )}
-                      </div>
-                    )}
-                  </button>
-                  <div className="flex w-44 shrink-0 flex-col items-end gap-1 text-right">
-                    {e.analysis ? (
-                      <span className="text-[12px] text-zinc-600">
-                        {CATEGORY_LABEL[e.analysis.category]}
-                        {e.analysis.category !== "spam" && (
-                          <>
-                            {" · "}
-                            <span className={cn("font-medium", e.analysis.urgency === "critical" ? "text-red-700" : e.analysis.urgency === "high" ? "text-zinc-900" : "text-zinc-600")}>{e.analysis.urgency[0].toUpperCase() + e.analysis.urgency.slice(1)}</span>
-                          </>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="text-[12px] text-zinc-400">Not read yet</span>
-                    )}
-                    {e.ticketLabel ? (
-                      <Link href={`/tickets/${e.ticketId}`} className="text-[12px] font-medium text-green-800 hover:underline">
-                        → {e.ticketLabel}
-                      </Link>
-                    ) : e.analysis?.category === "spam" ? (
-                      <span className="text-[11px] text-zinc-400">No ticket (spam)</span>
-                    ) : null}
-                  </div>
-                </div>
-                {e.status === "failed" && (
-                  <div className="ml-[108px] mt-1.5 flex items-center gap-2 text-xs text-red-700">
-                    <span className="truncate">{e.lastError}</span>
-                    <Button size="sm" variant="danger" loading={busy === `retry-${e.id}`} onClick={() => run(`retry-${e.id}`, () => api(`/api/emails/${e.id}/retry`, { method: "POST" }))}>
-                      Retry
-                    </Button>
-                  </div>
-                )}
-                {e.review && <ReviewPanel email={e} busy={busy} run={run} />}
-              </div>
+              <EmailRow key={e.id} e={e} nowMs={data?.serverNow ?? 0} onOpen={() => setDetail(e)} busy={busy} run={run} />
             ))}
-          </div>
+          </ul>
         )}
-      </Card>
+      </div>
 
       <PasteDialog
         open={pasteOpen}
@@ -361,11 +274,136 @@ export default function InboxPage() {
   );
 }
 
+function FilterChip({ active, onClick, label, n, dot, warn }: { active: boolean; onClick: () => void; label: string; n: number; dot?: string; warn?: boolean }) {
+  return (
+    <button
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition",
+        active ? (warn ? "bg-amber-600 text-white" : "bg-zinc-900 text-white") : warn ? "bg-amber-50 text-amber-800 hover:bg-amber-100" : "text-zinc-600 hover:bg-zinc-100",
+      )}
+    >
+      {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} aria-hidden />}
+      {label}
+      <span className={cn("tabular", active ? "text-white/70" : "text-zinc-400")}>{n}</span>
+    </button>
+  );
+}
+
+function Avatar({ name }: { name: string }) {
+  const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+  const initials = ((parts[0]?.[0] ?? "?") + (parts[1]?.[0] ?? "")).toUpperCase();
+  return (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-zinc-100 to-zinc-200 text-[12px] font-semibold text-zinc-600 ring-1 ring-white" aria-hidden>
+      {initials}
+    </span>
+  );
+}
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+function EmailRow({ e, nowMs, onOpen, busy, run }: { e: EmailItem; nowMs: number; onOpen: () => void; busy: string | null; run: <T>(key: string, fn: () => Promise<T>, onOk?: (r: T) => void) => Promise<void> }) {
+  const a = e.analysis;
+  const name = e.fromName ?? e.fromEmail;
+  const tags = [
+    a?.isFollowUp && "Follow-up to an earlier email",
+    a?.sentiment === "negative" && "Customer sounds upset",
+    e.duplicatesSuppressed > 0 && (e.duplicatesSuppressed === 1 ? "A duplicate copy was ignored" : `${e.duplicatesSuppressed} duplicate copies ignored`),
+  ].filter(Boolean) as string[];
+  return (
+    <li className={cn("rounded-xl", e.status === "needs_review" && "bg-amber-50/70", e.status === "failed" && "bg-red-50/50")}>
+      <div className="group/row relative flex items-center gap-3 rounded-xl px-2.5 py-2 transition hover:bg-zinc-50">
+        <button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+          <Avatar name={name} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              <span className="truncate text-[14px] font-semibold text-zinc-900">{name}</span>
+              {a?.isFollowUp && <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-label="Follow-up" />}
+              {a?.injectionSuspected && <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-red-600" aria-label="Hidden instructions ignored" />}
+            </span>
+            <span className="block truncate text-[13px] text-zinc-500">{e.subject || "(no subject)"}</span>
+          </span>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-3">
+          {e.status !== "processed" ? (
+            <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium", e.status === "needs_review" ? "bg-amber-100 text-amber-800" : e.status === "failed" ? "bg-red-100 text-red-700" : "bg-zinc-100 text-zinc-600")}>
+              {e.status === "processing" || e.status === "pending" ? <Loader2 className="h-3 w-3 animate-spin" /> : e.status === "failed" ? <AlertCircle className="h-3 w-3" /> : <GitMerge className="h-3 w-3" />}
+              {STATUS_META[e.status].label}
+            </span>
+          ) : null}
+          {a && (
+            <span className="hidden w-32 items-center gap-1.5 text-[12px] text-zinc-600 md:flex">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: CATEGORY_COLOR[a.category] }} aria-hidden />
+              {CATEGORY_LABEL[a.category]}
+            </span>
+          )}
+          <span className="hidden w-16 sm:block">
+            {a && a.category !== "spam" && (
+              <span className="inline-flex items-center gap-1 text-[12px] text-zinc-600">
+                <span className="h-1.5 w-3 rounded-full" style={{ background: URGENCY_COLOR[a.urgency] }} aria-hidden />
+                {cap(a.urgency)}
+              </span>
+            )}
+          </span>
+          <span className="w-[4.5rem] text-right">
+            {e.ticketLabel ? (
+              <Link href={`/tickets/${e.ticketId}`} className="rounded-md bg-green-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-green-800 transition hover:bg-green-100">
+                {e.ticketLabel}
+              </Link>
+            ) : a?.category === "spam" ? (
+              <span className="text-[11px] text-zinc-400">no ticket</span>
+            ) : null}
+          </span>
+          <span className="w-12 text-right text-[11px] text-zinc-400 tabular">{nowMs ? fmtRelative(e.receivedAt, nowMs) : ""}</span>
+        </div>
+
+        {(a || e.preview) && (
+          <div
+            role="tooltip"
+            className="pointer-events-none absolute left-14 top-full z-30 -mt-1 w-[min(30rem,calc(100%-4rem))] translate-y-1 rounded-xl border border-zinc-200 bg-white p-3 text-[12px] opacity-0 shadow-xl ring-1 ring-black/5 transition delay-0 group-hover/row:translate-y-0 group-hover/row:opacity-100 group-hover/row:delay-300"
+          >
+            <p className="leading-relaxed text-zinc-700">{a?.summary ?? e.preview}</p>
+            {a && (
+              <p className="mt-2 text-[11px] text-zinc-500">
+                {CATEGORY_LABEL[a.category]}
+                {a.category !== "spam" && ` · ${cap(a.urgency)} urgency`}
+                {` · ${a.sentiment === "negative" ? "upset" : a.sentiment === "positive" ? "happy" : "neutral"} tone`}
+                {` · read by ${a.provider}`}
+                {e.ticketLabel && ` · went to ${e.ticketLabel}`}
+              </p>
+            )}
+            {(tags.length > 0 || a?.injectionSuspected) && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {tags.map((t) => (
+                  <Tag key={t}>{t}</Tag>
+                ))}
+                {a?.injectionSuspected && <Tag tone="red">Hidden instructions ignored</Tag>}
+              </div>
+            )}
+            <p className="mt-2 text-[11px] text-zinc-400">Click for the full email and reasoning</p>
+          </div>
+        )}
+      </div>
+      {e.status === "failed" && (
+        <div className="ml-14 flex items-center gap-2 px-2.5 pb-2 text-xs text-red-700">
+          <span className="truncate">{e.lastError}</span>
+          <Button size="sm" variant="danger" loading={busy === `retry-${e.id}`} onClick={() => run(`retry-${e.id}`, () => api(`/api/emails/${e.id}/retry`, { method: "POST" }))}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {e.review && <ReviewPanel email={e} busy={busy} run={run} />}
+    </li>
+  );
+}
+
 function ReviewPanel({ email, busy, run }: { email: EmailItem; busy: string | null; run: <T>(key: string, fn: () => Promise<T>, onOk?: (r: T) => void) => Promise<void> }) {
   const r = email.review!;
   const [target, setTarget] = useState<string>(r.suggestedTicketId ? String(r.suggestedTicketId) : (r.options[0]?.id.toString() ?? ""));
   return (
-    <div className="ml-[108px] mt-2 rounded-md border border-amber-200 bg-white p-2.5 text-xs">
+    <div className="mx-2.5 mb-2.5 ml-14 rounded-lg border border-amber-200 bg-white p-2.5 text-xs">
       <div className="font-medium text-amber-800">Which ticket does this email belong to? ResolveIQ isn&apos;t sure enough to decide on its own.</div>
       <ul className="mt-1 list-disc space-y-0.5 pl-4 text-zinc-600">
         {r.explanation.slice(0, 3).map((x, i) => (
