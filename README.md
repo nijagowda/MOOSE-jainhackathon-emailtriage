@@ -1,4 +1,4 @@
-# Triage — Smart Email Triage & Action Board (HackIgnite PS01)
+# ResolveIQ — Smart Email Triage & Action Board
 
 Turns unstructured inbound customer email into prioritised, de-duplicated, SLA-tracked tickets on a Kanban action board.
 
@@ -10,7 +10,7 @@ Turns unstructured inbound customer email into prioritised, de-duplicated, SLA-t
 ```bash
 npm install
 cp .env.example .env.local      # add GEMINI_API_KEY (free, aistudio.google.com) and optionally GROQ_API_KEY
-npm run dev                      # http://localhost:3000
+npm run dev                      # http://localhost:3000 (landing page; the app is at /dashboard)
 ```
 
 The SQLite database is created at `data/triage.db` and migrated automatically. Without any API key the app runs fully on the rules engine (the sidebar shows "Rules-only mode").

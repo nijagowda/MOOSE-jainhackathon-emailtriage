@@ -199,7 +199,7 @@ export default function SettingsPage() {
                 <div key={p.name} className="rounded-md border border-zinc-200 p-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-medium capitalize">{p.name}</span>
-                    <span className={p.configured ? "text-emerald-700" : "text-zinc-400"}>{p.configured ? "API key set" : "not configured"}</span>
+                    <span className={p.configured ? "text-green-800" : "text-zinc-400"}>{p.configured ? "API key set" : "not configured"}</span>
                   </div>
                   <div className="mt-1 text-zinc-500">
                     {Object.entries(p.models).map(([k, v]) => (
@@ -208,7 +208,7 @@ export default function SettingsPage() {
                       </span>
                     ))}
                   </div>
-                  {h && <div className={h.ok ? "mt-1 text-emerald-700" : "mt-1 text-red-700"}>{h.ok ? `Reachable · ${h.latencyMs} ms` : `Error: ${h.error}`}</div>}
+                  {h && <div className={h.ok ? "mt-1 text-green-800" : "mt-1 text-red-700"}>{h.ok ? `Reachable · ${h.latencyMs} ms` : `Error: ${h.error}`}</div>}
                 </div>
               );
             })}

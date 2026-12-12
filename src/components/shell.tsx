@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { Logo } from "./logo";
 import { usePathname } from "next/navigation";
-import { Clock, Compass, Inbox, KanbanSquare, LayoutDashboard, RotateCcw, Search, Settings, Sparkles, Zap } from "lucide-react";
+import { Clock, Compass, Inbox, KanbanSquare, LayoutDashboard, RotateCcw, Search, Settings, Sparkles } from "lucide-react";
 import { useServerClock } from "@/lib/api";
 import { OpsProvider, useOps } from "@/lib/ops";
 import { cn, fmtDuration } from "@/lib/format";
@@ -28,7 +29,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   // Badges point at what needs a human: emails awaiting review, tickets past their SLA.
   const nav = [
-    { href: "/", label: "Dashboard", icon: LayoutDashboard, badge: null as null | { n: number; tone: "red" | "amber" | "zinc"; title: string } },
+    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, badge: null as null | { n: number; tone: "red" | "amber" | "zinc"; title: string } },
     {
       href: "/inbox",
       label: "Inbox",
@@ -38,19 +39,13 @@ function Shell({ children }: { children: React.ReactNode }) {
     { href: "/board", label: "Action Board", icon: KanbanSquare, badge: t?.breachedOpen ? { n: t.breachedOpen, tone: "red" as const, title: "Open tickets past their SLA" } : null },
     { href: "/settings", label: "Settings", icon: Settings, badge: null },
   ];
-  const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href) || (href === "/board" && path.startsWith("/tickets")));
+  const isActive = (href: string) => (path.startsWith(href) || (href === "/board" && path.startsWith("/tickets")));
 
   return (
     <div className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-zinc-200 bg-white md:flex">
-        <div className="flex h-14 items-center gap-2 border-b border-zinc-100 px-4">
-          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-zinc-900 text-white">
-            <Zap className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="text-[13px] font-semibold leading-tight">Triage</div>
-            <div className="text-[11px] leading-tight text-zinc-500">Support operations</div>
-          </div>
+        <div className="flex h-14 items-center border-b border-zinc-100 px-4">
+          <Logo subtitle="Support operations" />
         </div>
         <div className="p-2 pb-0">
           <button
@@ -90,7 +85,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         <div className="space-y-2 border-t border-zinc-100 p-3 text-[11px]">
           <button
             onClick={() => setGuideOpen(!guideOpen)}
-            className={cn("flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 font-medium", guideOpen ? "bg-blue-50 text-blue-700" : "text-zinc-600 hover:bg-zinc-50")}
+            className={cn("flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 font-medium", guideOpen ? "bg-green-50 text-green-800" : "text-zinc-600 hover:bg-zinc-50")}
           >
             <Compass className="h-3.5 w-3.5" /> {guideOpen ? "Hide demo guide" : "Demo guide"}
           </button>

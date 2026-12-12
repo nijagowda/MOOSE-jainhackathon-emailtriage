@@ -6,15 +6,15 @@ import { forwardRef, useEffect, type ButtonHTMLAttributes, type InputHTMLAttribu
 import { cn } from "@/lib/format";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-700/40 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
-        primary: "bg-zinc-900 text-white hover:bg-zinc-800",
+        primary: "bg-green-800 text-white hover:bg-green-900",
         secondary: "border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50",
         ghost: "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900",
         danger: "border border-red-200 bg-white text-red-700 hover:bg-red-50",
-        accent: "bg-blue-600 text-white hover:bg-blue-700",
+        accent: "bg-green-800 text-white hover:bg-green-900",
       },
       size: { sm: "h-7 px-2.5", md: "h-8 px-3", icon: "h-7 w-7" },
     },
@@ -52,7 +52,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   <input
     ref={ref}
     className={cn(
-      "h-8 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 placeholder:text-zinc-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+      "h-8 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 placeholder:text-zinc-400 focus:border-green-700 focus:outline-none focus:ring-2 focus:ring-green-700/20",
       className,
     )}
     {...props}
@@ -64,7 +64,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   <textarea
     ref={ref}
     className={cn(
-      "w-full rounded-md border border-zinc-200 bg-white px-2.5 py-2 text-[13px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+      "w-full rounded-md border border-zinc-200 bg-white px-2.5 py-2 text-[13px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:border-green-700 focus:outline-none focus:ring-2 focus:ring-green-700/20",
       className,
     )}
     {...props}
@@ -75,7 +75,7 @@ Textarea.displayName = "Textarea";
 export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
-      className={cn("h-8 rounded-md border border-zinc-200 bg-white px-2 text-[13px] text-zinc-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20", className)}
+      className={cn("h-8 rounded-md border border-zinc-200 bg-white px-2 text-[13px] text-zinc-800 focus:border-green-700 focus:outline-none focus:ring-2 focus:ring-green-700/20", className)}
       {...props}
     >
       {children}

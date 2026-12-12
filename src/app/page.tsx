@@ -1,302 +1,268 @@
-"use client";
-
 import Link from "next/link";
-import { useState } from "react";
-import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Activity, AlertTriangle, ChevronRight, Compass, Inbox, Radar, Upload } from "lucide-react";
-import { Card, CardHeader, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
-import { PriorityBadge } from "@/components/badges";
-import { SlaCountdown } from "@/components/sla";
-import { TicketDrawer } from "@/components/ticket-drawer";
-import { useApi, useServerClock } from "@/lib/api";
-import { useOps } from "@/lib/ops";
-import { CATEGORY_LABEL, cn, fmtDateTime, fmtRelative, liveSlaState, type Category, type Urgency } from "@/lib/format";
+import {
+  AlarmClock,
+  ArrowRight,
+  Copy,
+  FileText,
+  GitMerge,
+  Inbox,
+  KanbanSquare,
+  MessageSquareText,
+  Radar,
+  ShieldCheck,
+  Sparkles,
+  Gauge,
+} from "lucide-react";
+import { Logo } from "@/components/logo";
 
-interface TicketLite {
-  id: number;
-  label: string;
-  title: string;
-  priority: Urgency;
-  priorityRank: number;
-  status: string;
-  customerName: string | null;
-  customerEmail: string;
-  createdAt: number;
-  slaDeadline: number;
-  resolvedAt: number | null;
-}
+/*
+ * Landing page. Palette: white #FFFFFF surfaces, forest green #166534 primary/brand/resolved,
+ * deep red #B91C1C critical/breach, charcoal #111827 text, soft gray #F3F4F6 secondary surfaces.
+ */
 
-interface Metrics {
-  serverNow: number;
-  clockOffsetMs: number;
-  aiMode: "ai" | "rules_only";
-  totals: Record<string, number | null>;
-  categoryDistribution: Record<Category, number>;
-  priorityDistribution: Record<Urgency, number>;
-  statusDistribution: Record<string, number>;
-  ai: { byProvider: Record<string, number>; avgLatencyMs: number | null };
-  recentActivity: Array<{ id: number; ticketId: number | null; ticketLabel: string | null; title: string | null; type: string; actor: string; message: string; createdAt: number }>;
-  incidents: Array<{ id: number; title: string; severity: Urgency; affectedCustomers: number; firstReportedAt: number; suggestedInvestigation: string; tickets: Array<{ id: number; label: string }> }>;
-  progress: { running: boolean; total: number; done: number };
-}
+const STEPS = [
+  {
+    icon: Inbox,
+    title: "Bring your emails in",
+    body: "Paste a single email, upload a CSV or JSON export, or load the sample inbox to see it work.",
+  },
+  {
+    icon: Sparkles,
+    title: "ResolveIQ sorts every email",
+    body: "Each email gets a category, an urgency, a sentiment and its order or account IDs, with the reasoning shown.",
+  },
+  {
+    icon: KanbanSquare,
+    title: "Your team works the board",
+    body: "Tickets move from New to Draft Ready, Ticket Created and Resolved, each with a live SLA countdown.",
+  },
+];
 
-function Kpi({ label, value, hint, tone, href }: { label: string; value: React.ReactNode; hint?: React.ReactNode; tone?: "red" | "amber" | "green"; href?: string }) {
-  const body = (
-    <div className={cn("h-full rounded-lg border bg-white px-4 py-3", tone === "red" ? "border-red-200" : tone === "amber" ? "border-amber-200" : "border-zinc-200", href && "hover:border-zinc-300")}>
-      <div className="text-xs font-medium text-zinc-500">{label}</div>
-      <div className={cn("mt-1 text-2xl font-semibold tracking-tight tabular", tone === "red" ? "text-red-700" : tone === "green" ? "text-emerald-700" : "text-zinc-900")}>{value}</div>
-      {hint && <div className="mt-0.5 text-[11px] text-zinc-500">{hint}</div>}
-    </div>
-  );
-  return href ? <Link href={href}>{body}</Link> : body;
-}
+const FEATURES = [
+  {
+    icon: GitMerge,
+    title: "Follow-ups find their ticket",
+    body: "“Still waiting??” under a new subject joins the original ticket. Emails from different customers are never merged.",
+  },
+  {
+    icon: Copy,
+    title: "Duplicates stop at the door",
+    body: "The same email sent twice creates one ticket. Every suppressed copy is logged, never silently dropped.",
+  },
+  {
+    icon: AlarmClock,
+    title: "SLAs that escalate themselves",
+    body: "Deadlines by category and urgency. At-risk and breached tickets move up automatically, and a follow-up never resets the clock.",
+  },
+  {
+    icon: Gauge,
+    title: "Urgency by impact, not tone",
+    body: "An angry note about a font colour stays low. A polite note saying nobody can pay goes straight to critical.",
+  },
+  {
+    icon: Radar,
+    title: "Outages spotted early",
+    body: "When several customers report the same failure, their tickets are linked into one incident, while each customer keeps their own ticket.",
+  },
+  {
+    icon: MessageSquareText,
+    title: "Replies drafted from the thread",
+    body: "Drafts use the whole conversation and flag promises an agent shouldn't make. Nothing is sent without a person.",
+  },
+];
 
-function HBar({ data, color, unit }: { data: Array<{ name: string; value: number }>; color: string; unit: string }) {
-  const total = data.reduce((s, d) => s + d.value, 0);
-  if (total === 0) return <EmptyState title="No data yet" />;
+const SAFETY = [
+  "AI suggests; deterministic rules decide ticket status, SLAs and merges.",
+  "Instructions hidden inside an email are detected and ignored.",
+  "If the AI is unavailable, a rules engine keeps triaging and labels its work.",
+  "Every decision comes with a reason an agent can read and override.",
+];
+
+export default function LandingPage() {
   return (
-    <div style={{ height: data.length * 40 + 16 }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} layout="vertical" margin={{ top: 4, right: 40, bottom: 4, left: 4 }} barCategoryGap={10}>
-          <XAxis type="number" hide allowDecimals={false} />
-          <YAxis type="category" dataKey="name" width={120} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: "#52525b" }} />
-          <Tooltip cursor={{ fill: "#f4f4f5" }} formatter={(v) => [`${v} ${unit}`, ""]} separator="" contentStyle={{ fontSize: 12, borderRadius: 6, borderColor: "#e4e4e7" }} />
-          <Bar dataKey="value" radius={[0, 4, 4, 0]} maxBarSize={22} isAnimationActive={false}>
-            {data.map((d) => (
-              <Cell key={d.name} fill={color} />
-            ))}
-            <LabelList dataKey="value" position="right" style={{ fontSize: 12, fill: "#3f3f46" }} />
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
+    <div className="min-h-screen bg-white text-[#111827]">
+      {/* Navigation */}
+      <header className="sticky top-0 z-30 border-b border-[#F3F4F6] bg-white/90 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
+          <Logo />
+          <nav className="hidden items-center gap-7 text-sm text-gray-600 md:flex" aria-label="Page sections">
+            <a href="#how" className="hover:text-[#111827]">
+              How it works
+            </a>
+            <a href="#features" className="hover:text-[#111827]">
+              Features
+            </a>
+            <a href="#safety" className="hover:text-[#111827]">
+              Safety
+            </a>
+          </nav>
+          <Link href="/dashboard" className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#166534] px-4 text-sm font-medium text-white hover:bg-[#14532d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534]/40 focus-visible:ring-offset-2">
+            Open the dashboard
+          </Link>
+        </div>
+      </header>
+
+      <main>
+        {/* Hero */}
+        <section className="mx-auto grid max-w-6xl items-center gap-12 px-5 pb-20 pt-16 md:pt-24 lg:grid-cols-[1.05fr_1fr]">
+          <div>
+            <p className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3 py-1 text-xs font-medium text-[#166534]">
+              <ShieldCheck className="h-3.5 w-3.5" /> Email triage for customer support teams
+            </p>
+            <h1 className="text-4xl font-semibold leading-[1.1] tracking-tight md:text-5xl">Every customer email, sorted before you open it.</h1>
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-gray-600">
+              ResolveIQ reads your support inbox, turns each email into a prioritised ticket, merges follow-ups into the right conversation, and escalates anything about to miss its SLA.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <Link href="/dashboard" className="inline-flex h-11 items-center gap-2 rounded-md bg-[#166534] px-5 text-[15px] font-medium text-white hover:bg-[#14532d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534]/40 focus-visible:ring-offset-2">
+                Try it with the sample inbox <ArrowRight className="h-4 w-4" />
+              </Link>
+              <a href="#how" className="inline-flex h-11 items-center rounded-md border border-gray-200 px-5 text-[15px] font-medium text-[#111827] hover:bg-[#F3F4F6]">
+                See how it works
+              </a>
+            </div>
+          </div>
+          <BoardPreview />
+        </section>
+
+        {/* How it works */}
+        <section id="how" className="scroll-mt-16 bg-[#F3F4F6] py-20">
+          <div className="mx-auto max-w-6xl px-5">
+            <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
+            <p className="mt-2 max-w-2xl text-gray-600">From a messy inbox to a working queue in three steps.</p>
+            <ol className="mt-10 grid gap-5 md:grid-cols-3">
+              {STEPS.map((s, i) => (
+                <li key={s.title} className="rounded-xl bg-white p-6">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#166534] text-sm font-semibold text-white">{i + 1}</span>
+                    <s.icon className="h-5 w-5 text-[#166534]" aria-hidden />
+                  </div>
+                  <h3 className="mt-4 text-lg font-semibold">{s.title}</h3>
+                  <p className="mt-1.5 text-[15px] leading-relaxed text-gray-600">{s.body}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {/* Features */}
+        <section id="features" className="scroll-mt-16 py-20">
+          <div className="mx-auto max-w-6xl px-5">
+            <h2 className="text-3xl font-semibold tracking-tight">What ResolveIQ handles for you</h2>
+            <p className="mt-2 max-w-2xl text-gray-600">The repetitive judgement calls of a support inbox, done consistently and explained every time.</p>
+            <div className="mt-10 grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
+              {FEATURES.map((f) => (
+                <div key={f.title}>
+                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#F3F4F6]">
+                    <f.icon className="h-5 w-5 text-[#166534]" aria-hidden />
+                  </div>
+                  <h3 className="mt-4 text-base font-semibold">{f.title}</h3>
+                  <p className="mt-1.5 text-[15px] leading-relaxed text-gray-600">{f.body}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Safety */}
+        <section id="safety" className="scroll-mt-16 border-y border-[#F3F4F6] bg-white py-20">
+          <div className="mx-auto grid max-w-6xl gap-10 px-5 lg:grid-cols-[1fr_1.2fr]">
+            <div>
+              <h2 className="text-3xl font-semibold tracking-tight">AI assists. Rules decide.</h2>
+              <p className="mt-3 text-gray-600">Customer emails are untrusted input. ResolveIQ uses AI to read them, never to take actions on its own.</p>
+            </div>
+            <ul className="space-y-4">
+              {SAFETY.map((s) => (
+                <li key={s} className="flex items-start gap-3 rounded-lg bg-[#F3F4F6] px-4 py-3.5">
+                  <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#166534]" aria-hidden />
+                  <span className="text-[15px] leading-relaxed">{s}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
+        {/* Final CTA */}
+        <section className="py-20">
+          <div className="mx-auto max-w-3xl px-5 text-center">
+            <h2 className="text-3xl font-semibold tracking-tight">See your inbox sorted.</h2>
+            <p className="mt-3 text-gray-600">Load the sample inbox and watch follow-ups merge, duplicates disappear and SLA breaches escalate.</p>
+            <Link href="/dashboard" className="mt-7 inline-flex h-11 items-center gap-2 rounded-md bg-[#166534] px-6 text-[15px] font-medium text-white hover:bg-[#14532d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534]/40 focus-visible:ring-offset-2">
+              Open the dashboard <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-[#F3F4F6] py-8">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 text-sm text-gray-500">
+          <Logo small />
+          <span className="flex items-center gap-1.5">
+            <FileText className="h-4 w-4" aria-hidden /> Built for HackIgnite 1.0 · Problem statement PS01
+          </span>
+        </div>
+      </footer>
     </div>
   );
 }
 
-export default function DashboardPage() {
-  const { data: m, error, loading, reload } = useApi<Metrics>("/api/metrics", 5000);
-  const tk = useApi<{ serverNow: number; tickets: TicketLite[] }>("/api/tickets", 10_000);
-  const nowMs = useServerClock(tk.data?.serverNow);
-  const { loadSample, setGuideOpen } = useOps();
-  const [openId, setOpenId] = useState<number | null>(null);
-  const [loadingSample, setLoadingSample] = useState(false);
-
-  if (loading && !m)
-    return (
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {Array.from({ length: 8 }).map((_, i) => (
-          <Skeleton key={i} className="h-20" />
+/** Illustrative mini board (static example content, not live data). */
+function BoardPreview() {
+  const columns: Array<{ name: string; cards: Array<{ id: string; title: string; tag: string; sla: string; tone: "red" | "green" | "gray"; note?: string }> }> = [
+    {
+      name: "New",
+      cards: [
+        { id: "TKT-0055", title: "Entire team cannot log in", tag: "Critical", sla: "SLA breached", tone: "red" },
+        { id: "TKT-0020", title: "Charged twice for ORD-58213", tag: "High", sla: "3 emails merged", tone: "gray", note: "merge" },
+      ],
+    },
+    {
+      name: "Draft Ready",
+      cards: [{ id: "TKT-0031", title: "Refund for cancelled order", tag: "Medium", sla: "18h left", tone: "gray" }],
+    },
+    {
+      name: "Resolved",
+      cards: [{ id: "TKT-0012", title: "Export gives empty CSV", tag: "Resolved", sla: "Within SLA", tone: "green" }],
+    },
+  ];
+  return (
+    <div className="rounded-2xl border border-gray-200 bg-white p-3 shadow-[0_20px_50px_-20px_rgba(17,24,39,0.25)]" role="img" aria-label="Example of the ResolveIQ action board: tickets in New, Draft Ready and Resolved columns with SLA status">
+      <div className="mb-3 flex items-center gap-1.5 px-1" aria-hidden>
+        <span className="h-2.5 w-2.5 rounded-full bg-gray-200" />
+        <span className="h-2.5 w-2.5 rounded-full bg-gray-200" />
+        <span className="h-2.5 w-2.5 rounded-full bg-gray-200" />
+        <span className="ml-2 text-xs font-medium text-gray-500">Action board</span>
+      </div>
+      <div className="grid grid-cols-3 gap-2" aria-hidden>
+        {columns.map((c) => (
+          <div key={c.name} className="min-h-[260px] rounded-lg bg-[#F3F4F6] p-2">
+            <div className="mb-2 px-1 text-xs font-semibold text-gray-700">
+              {c.name} <span className="font-normal text-gray-400">{c.cards.length}</span>
+            </div>
+            <div className="space-y-2">
+              {c.cards.map((k) => (
+                <div key={k.id} className={`rounded-md border bg-white p-2.5 ${k.tone === "red" ? "border-gray-200 border-l-[3px] border-l-[#B91C1C]" : "border-gray-200"}`}>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-mono text-[10px] text-gray-500">{k.id}</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        k.tone === "red" ? "bg-[#B91C1C]/10 text-[#B91C1C]" : k.tone === "green" ? "bg-[#166534]/10 text-[#166534]" : "bg-[#F3F4F6] text-gray-700"
+                      }`}
+                    >
+                      {k.tag}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[12px] font-medium leading-snug">{k.title}</div>
+                  <div className={`mt-1.5 flex items-center gap-1 text-[10px] font-medium ${k.tone === "red" ? "text-[#B91C1C]" : k.tone === "green" ? "text-[#166534]" : "text-gray-500"}`}>
+                    {k.note === "merge" ? <GitMerge className="h-3 w-3" /> : <AlarmClock className="h-3 w-3" />}
+                    {k.sla}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         ))}
       </div>
-    );
-
-  const t = m?.totals ?? {};
-  const empty = m && (t.emailsReceived ?? 0) === 0;
-
-  return (
-    <div>
-      <PageHeader
-        title="Dashboard"
-        description="Live figures computed from the database. Nothing here is static."
-        actions={
-          m?.progress.running ? (
-            <div className="w-48">
-              <div className="mb-1 text-right text-xs text-zinc-500 tabular">
-                Analysing {m.progress.done}/{m.progress.total}…
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100">
-                <div className="h-full bg-blue-600 transition-all" style={{ width: `${(m.progress.done / Math.max(1, m.progress.total)) * 100}%` }} />
-              </div>
-            </div>
-          ) : null
-        }
-      />
-      {error && <ErrorBanner message={error} onRetry={reload} />}
-
-      {empty ? (
-        <Card className="p-6">
-          <h2 className="text-base font-semibold text-zinc-900">Get started</h2>
-          <p className="mt-1 text-[13px] text-zinc-500">Bring emails in. Each one is classified, de-duplicated, threaded and given an SLA automatically.</p>
-          <div className="mt-5 grid gap-3 md:grid-cols-3">
-            <button
-              disabled={loadingSample}
-              onClick={async () => {
-                setLoadingSample(true);
-                await loadSample();
-                setLoadingSample(false);
-                void reload();
-              }}
-              className="group rounded-lg border border-blue-200 bg-blue-50/50 p-4 text-left hover:border-blue-400 disabled:opacity-60"
-            >
-              <Inbox className="h-5 w-5 text-blue-600" />
-              <div className="mt-2 text-[13px] font-semibold text-zinc-900">{loadingSample ? "Loading…" : "Load sample inbox"}</div>
-              <div className="mt-0.5 text-xs text-zinc-500">101 realistic emails with follow-ups, duplicates, an outage and SLA breaches.</div>
-            </button>
-            <Link href="/inbox" className="rounded-lg border border-zinc-200 p-4 hover:border-zinc-300">
-              <Upload className="h-5 w-5 text-zinc-600" />
-              <div className="mt-2 text-[13px] font-semibold text-zinc-900">Paste or upload</div>
-              <div className="mt-0.5 text-xs text-zinc-500">Paste a raw email, or upload a CSV / JSON file of emails.</div>
-            </Link>
-            <button onClick={() => setGuideOpen(true)} className="rounded-lg border border-zinc-200 p-4 text-left hover:border-zinc-300">
-              <Compass className="h-5 w-5 text-zinc-600" />
-              <div className="mt-2 text-[13px] font-semibold text-zinc-900">Open the demo guide</div>
-              <div className="mt-0.5 text-xs text-zinc-500">A live checklist: duplicates, thread merges, SLA escalation, incidents.</div>
-            </button>
-          </div>
-        </Card>
-      ) : (
-        m && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
-              <Kpi label="Emails processed" value={t.emailsProcessed} hint={`${t.pending ?? 0} pending · ${t.failed ?? 0} failed`} href="/inbox" />
-              <Kpi label="Open tickets" value={t.openTickets} hint={`${t.needsReview ?? 0} emails need review`} href="/board" />
-              <Kpi label="Critical open" value={t.criticalOpen} tone={(t.criticalOpen ?? 0) > 0 ? "red" : undefined} hint="effective priority" href="/board" />
-              <Kpi label="Resolved" value={t.resolved} tone="green" />
-              <Kpi label="Duplicates prevented" value={t.duplicatesPrevented} hint="exact duplicates suppressed" />
-              <Kpi label="Follow-ups merged" value={t.followUpsMerged} hint="into existing tickets" />
-              <Kpi label="SLA breaches" value={t.slaBreaches} tone={(t.slaBreaches ?? 0) > 0 ? "red" : undefined} hint={`${t.atRisk ?? 0} at risk now`} />
-              <Kpi label="SLA compliance" value={t.slaCompliance == null ? "—" : `${t.slaCompliance}%`} hint={t.slaEvaluated ? `of ${t.slaEvaluated} decided tickets` : "no tickets decided yet"} />
-            </div>
-
-            <NeedsAttention tickets={tk.data?.tickets ?? []} nowMs={nowMs} onOpen={setOpenId} />
-
-            {m.incidents.length > 0 && (
-              <Card className="border-red-200">
-                <CardHeader title={<span className="flex items-center gap-1.5 text-red-800"><Radar className="h-4 w-4" /> Emerging incidents</span>} subtitle="Several different customers reporting the same problem. Tickets stay separate and are linked." />
-                <div className="divide-y divide-zinc-100">
-                  {m.incidents.map((i) => (
-                    <div key={i.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-[13px] font-medium">
-                          <span className="font-mono text-xs text-zinc-500">INC-{i.id}</span>
-                          {i.title}
-                        </div>
-                        <div className="mt-1 text-xs text-zinc-500">
-                          {i.affectedCustomers} customers affected · first reported {fmtDateTime(i.firstReportedAt)} · {i.suggestedInvestigation}
-                        </div>
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {i.tickets.map((tk) => (
-                            <Link key={tk.id} href={`/tickets/${tk.id}`} className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700 hover:bg-zinc-200">
-                              {tk.label}
-                            </Link>
-                          ))}
-                        </div>
-                      </div>
-                      <PriorityBadge value={i.severity} />
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            )}
-
-            <div className="grid gap-4 lg:grid-cols-3">
-              <Card>
-                <CardHeader title="Emails by category" subtitle="All analysed emails" />
-                <div className="px-3 py-2">
-                  <HBar unit="emails" color="#257de0" data={(Object.keys(CATEGORY_LABEL) as Category[]).map((c) => ({ name: CATEGORY_LABEL[c], value: m.categoryDistribution[c] ?? 0 }))} />
-                </div>
-              </Card>
-              <Card>
-                <CardHeader title="Open tickets by priority" subtitle="Effective priority after escalation" />
-                <div className="px-3 py-2">
-                  <HBar unit="tickets" color="#257de0" data={(["critical", "high", "medium", "low"] as Urgency[]).map((u) => ({ name: u[0].toUpperCase() + u.slice(1), value: m.priorityDistribution[u] ?? 0 }))} />
-                </div>
-              </Card>
-              <Card>
-                <CardHeader title="Workflow" subtitle="Tickets per board column" />
-                <div className="px-3 py-2">
-                  <HBar unit="tickets" color="#257de0" data={[["new", "New"], ["draft_ready", "Draft Ready"], ["ticket_created", "Ticket Created"], ["resolved", "Resolved"]].map(([k, n]) => ({ name: n, value: m.statusDistribution[k] ?? 0 }))} />
-                </div>
-                <div className="border-t border-zinc-100 px-4 py-2 text-[11px] text-zinc-500">
-                  Analysis source: {Object.entries(m.ai.byProvider).filter(([, n]) => n > 0).map(([p, n]) => `${p} ${n}`).join(" · ") || "—"}
-                  {m.ai.avgLatencyMs != null && ` · avg AI latency ${m.ai.avgLatencyMs} ms/email`}
-                </div>
-              </Card>
-            </div>
-
-            <Card>
-              <CardHeader title={<span className="flex items-center gap-1.5"><Activity className="h-4 w-4" /> Recent activity</span>} />
-              {m.recentActivity.length === 0 ? (
-                <EmptyState title="No activity yet" />
-              ) : (
-                <ul className="divide-y divide-zinc-100">
-                  {m.recentActivity.map((a) => (
-                    <li key={a.id} className="flex items-start gap-3 px-4 py-2 text-[13px]">
-                      <span className="w-16 shrink-0 pt-0.5 text-[11px] text-zinc-400 tabular">{fmtRelative(a.createdAt, m.serverNow)}</span>
-                      <span className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", a.type === "escalated" ? "bg-red-500" : a.type === "merged" ? "bg-blue-500" : a.type === "resolved" ? "bg-emerald-500" : "bg-zinc-300")} />
-                      <div className="min-w-0">
-                        {a.ticketLabel && (
-                          <Link href={`/tickets/${a.ticketId}`} className="mr-1.5 font-mono text-xs text-blue-700 hover:underline">
-                            {a.ticketLabel}
-                          </Link>
-                        )}
-                        <span className="text-zinc-700">{a.message}</span>
-                      </div>
-                      {a.type === "escalated" && <AlertTriangle className="ml-auto h-3.5 w-3.5 shrink-0 text-red-500" />}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-          </div>
-        )
-      )}
-      <TicketDrawer
-        ticketId={openId}
-        onClose={() => setOpenId(null)}
-        onChanged={() => {
-          void tk.reload();
-          void reload();
-        }}
-      />
     </div>
-  );
-}
-
-/** The queue an agent should work next: breached first, then at risk, then critical — soonest deadline first. */
-function NeedsAttention({ tickets, nowMs, onOpen }: { tickets: TicketLite[]; nowMs: number; onOpen: (id: number) => void }) {
-  const rank = (t: TicketLite) => {
-    const s = liveSlaState(t, nowMs);
-    return s === "breached" ? 0 : s === "at_risk" ? 1 : t.priority === "critical" ? 2 : 9;
-  };
-  const queue = tickets
-    .filter((t) => t.status !== "resolved" && rank(t) < 9)
-    .sort((a, b) => rank(a) - rank(b) || a.slaDeadline - b.slaDeadline)
-    .slice(0, 6);
-  if (tickets.length === 0) return null;
-  return (
-    <Card>
-      <CardHeader
-        title={<span className="flex items-center gap-1.5"><AlertTriangle className="h-4 w-4 text-red-600" /> Needs attention now</span>}
-        subtitle="Breached first, then at risk, then critical — soonest deadline first. Click to triage."
-        action={
-          <Link href="/board" className="text-xs font-medium text-blue-700 hover:underline">
-            Open board
-          </Link>
-        }
-      />
-      {queue.length === 0 ? (
-        <EmptyState title="Nothing urgent. Every open ticket is on track." />
-      ) : (
-        <ul className="divide-y divide-zinc-100">
-          {queue.map((t) => (
-            <li key={t.id}>
-              <button onClick={() => onOpen(t.id)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-zinc-50">
-                <span className="w-20 shrink-0 font-mono text-xs text-zinc-500">{t.label}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-zinc-900">{t.title}</span>
-                  <span className="block truncate text-[11px] text-zinc-500">{t.customerName ?? t.customerEmail}</span>
-                </span>
-                <PriorityBadge value={t.priority} />
-                <span className="w-32 shrink-0 text-right">
-                  <SlaCountdown t={t} nowMs={nowMs} />
-                </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
   );
 }

@@ -140,7 +140,7 @@ export default function BoardPage() {
                 setDept("");
                 setQuick("");
               }}
-              className="ml-1 text-[12px] font-medium text-blue-700 hover:underline"
+              className="ml-1 text-[12px] font-medium text-green-800 hover:underline"
             >
               Clear filters
             </button>
@@ -203,7 +203,7 @@ export default function BoardPage() {
         <div className="rounded-lg border border-zinc-200 bg-white">
           <EmptyState icon={<KanbanSquare className="h-10 w-10" />} title="No tickets yet">
             Tickets are created automatically when emails are processed.{" "}
-            <Link href="/inbox" className="text-blue-700 underline">
+            <Link href="/inbox" className="text-green-800 underline">
               Load the sample inbox
             </Link>
             .
@@ -227,7 +227,7 @@ export default function BoardPage() {
                   if (dragId != null) void move(dragId, col);
                   setDragId(null);
                 }}
-                className={cn("flex min-h-[60vh] flex-col rounded-lg border bg-zinc-100/60", overCol === col ? "border-blue-400 bg-blue-50/50" : "border-zinc-200")}
+                className={cn("flex min-h-[60vh] flex-col rounded-lg border bg-[#F3F4F6]", overCol === col ? "border-green-600 bg-green-50/50" : "border-zinc-200")}
                 aria-label={STATUS_LABEL[col]}
               >
                 <header className="flex items-center justify-between px-3 pb-2 pt-3">

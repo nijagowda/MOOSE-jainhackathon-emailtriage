@@ -64,7 +64,7 @@ function Palette() {
       void fn();
     };
     const base: Item[] = [
-      { key: "p-dash", group: "Pages", label: "Dashboard", icon: <LayoutDashboard className="h-4 w-4" />, run: go("/") },
+      { key: "p-dash", group: "Pages", label: "Dashboard", icon: <LayoutDashboard className="h-4 w-4" />, run: go("/dashboard") },
       { key: "p-inbox", group: "Pages", label: "Inbox", icon: <Inbox className="h-4 w-4" />, run: go("/inbox") },
       { key: "p-board", group: "Pages", label: "Action Board", icon: <KanbanSquare className="h-4 w-4" />, run: go("/board") },
       { key: "p-settings", group: "Pages", label: "Settings", icon: <Settings className="h-4 w-4" />, run: go("/settings") },

@@ -44,8 +44,8 @@ interface IngestSummary {
 
 const STATUS_META: Record<EmailItem["status"], { label: string; cls: string }> = {
   pending: { label: "Queued", cls: "text-zinc-500" },
-  processing: { label: "Processing", cls: "text-blue-600" },
-  processed: { label: "Processed", cls: "text-emerald-700" },
+  processing: { label: "Processing", cls: "text-green-800" },
+  processed: { label: "Processed", cls: "text-green-800" },
   needs_review: { label: "Needs review", cls: "text-amber-700" },
   failed: { label: "Failed", cls: "text-red-700" },
 };
@@ -137,12 +137,12 @@ export default function InboxPage() {
       {error && <ErrorBanner message={error} onRetry={reload} />}
 
       {p?.running && (
-        <div className="mb-3 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+        <div className="mb-3 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">
           <div className="flex items-center gap-2">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Processing emails — {p.done + p.failed} of {p.total} done
           </div>
-          <div className="mt-1.5 h-1 overflow-hidden rounded bg-blue-100">
-            <div className="h-full bg-blue-600 transition-all" style={{ width: `${p.total ? ((p.done + p.failed) / p.total) * 100 : 0}%` }} />
+          <div className="mt-1.5 h-1 overflow-hidden rounded bg-green-100">
+            <div className="h-full bg-green-800 transition-all" style={{ width: `${p.total ? ((p.done + p.failed) / p.total) * 100 : 0}%` }} />
           </div>
         </div>
       )}
@@ -153,7 +153,7 @@ export default function InboxPage() {
             <div className="space-y-1">
               <div className="font-medium">Ingestion summary</div>
               <div className="text-zinc-600">
-                {summary.received} received · <span className="text-emerald-700">{summary.accepted} accepted</span> · {summary.duplicates.length} exact duplicates suppressed ·{" "}
+                {summary.received} received · <span className="text-green-800">{summary.accepted} accepted</span> · {summary.duplicates.length} exact duplicates suppressed ·{" "}
                 <span className={summary.invalid.length ? "text-red-700" : ""}>{summary.invalid.length} invalid</span>
               </div>
               {summary.duplicates.slice(0, 4).map((d) => (
@@ -253,7 +253,7 @@ export default function InboxPage() {
                       )}
                       {e.duplicatesSuppressed > 0 && <Tag tone="amber">+{e.duplicatesSuppressed} dup suppressed</Tag>}
                       {e.ticketLabel && (
-                        <Link href={`/tickets/${e.ticketId}`} className="font-mono text-blue-700 hover:underline">
+                        <Link href={`/tickets/${e.ticketId}`} className="font-mono text-green-800 hover:underline">
                           {e.ticketLabel}
                         </Link>
                       )}

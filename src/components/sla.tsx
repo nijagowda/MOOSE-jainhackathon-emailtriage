@@ -24,7 +24,7 @@ export function SlaBar({ t, nowMs }: { t: { createdAt: number; slaDeadline: numb
   const window = t.slaDeadline - t.createdAt;
   const used = Math.max(0, Math.min(1, (end - t.createdAt) / (window || 1)));
   const state = liveSlaState(t, nowMs);
-  const color = state === "breached" || state === "missed" ? "bg-red-500" : state === "at_risk" ? "bg-amber-500" : state === "met" ? "bg-emerald-500" : "bg-zinc-800";
+  const color = state === "breached" || state === "missed" ? "bg-red-500" : state === "at_risk" ? "bg-amber-500" : state === "met" ? "bg-green-600" : "bg-zinc-800";
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
       <div className={`h-full ${color}`} style={{ width: `${Math.round(used * 100)}%` }} />

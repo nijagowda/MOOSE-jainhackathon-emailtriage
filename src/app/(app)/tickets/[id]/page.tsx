@@ -239,7 +239,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
               <ul className="divide-y divide-zinc-100 text-xs">
                 {data.otherTickets.map((o) => (
                   <li key={o.id} className="flex items-center justify-between gap-2 px-4 py-2">
-                    <Link href={`/tickets/${o.id}`} className="truncate text-blue-700 hover:underline">
+                    <Link href={`/tickets/${o.id}`} className="truncate text-green-800 hover:underline">
                       <span className="font-mono">{o.label}</span> {o.title}
                     </Link>
                     <span className="shrink-0 text-zinc-500">{STATUS_LABEL[o.status as Status]}</span>
@@ -257,7 +257,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
               <ol className="relative space-y-3 px-4 py-3">
                 {data.activity.map((a) => (
                   <li key={a.id} className="flex gap-2 text-xs">
-                    <span className={cn("mt-1 h-2 w-2 shrink-0 rounded-full", a.type === "escalated" ? "bg-red-500" : a.type === "merged" ? "bg-blue-500" : a.type === "resolved" ? "bg-emerald-500" : a.actor === "user" ? "bg-zinc-800" : "bg-zinc-300")} />
+                    <span className={cn("mt-1 h-2 w-2 shrink-0 rounded-full", a.type === "escalated" ? "bg-red-500" : a.type === "merged" ? "bg-green-700" : a.type === "resolved" ? "bg-green-600" : a.actor === "user" ? "bg-zinc-800" : "bg-zinc-300")} />
                     <div>
                       <div className="text-zinc-700">{a.message}</div>
                       <div className="text-[11px] text-zinc-400">

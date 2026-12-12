@@ -41,7 +41,7 @@ const SLA_STYLE: Record<SlaState, string> = {
   on_track: "text-zinc-600 bg-zinc-50 ring-zinc-200",
   at_risk: "text-amber-800 bg-amber-50 ring-amber-300",
   breached: "text-red-700 bg-red-50 ring-red-200",
-  met: "text-emerald-700 bg-emerald-50 ring-emerald-200",
+  met: "text-green-800 bg-green-50 ring-green-200",
   missed: "text-red-700 bg-red-50 ring-red-200",
 };
 export function SlaBadge({ state, children }: { state: SlaState; children?: React.ReactNode }) {
@@ -54,10 +54,10 @@ export function SlaBadge({ state, children }: { state: SlaState; children?: Reac
 }
 
 const STATUS_STYLE: Record<Status, string> = {
-  new: "bg-blue-50 text-blue-700 ring-blue-200",
-  draft_ready: "bg-indigo-50 text-indigo-700 ring-indigo-200",
-  ticket_created: "bg-violet-50 text-violet-700 ring-violet-200",
-  resolved: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  new: "bg-white text-gray-700 ring-gray-300",
+  draft_ready: "bg-gray-100 text-gray-800 ring-gray-300",
+  ticket_created: "bg-gray-800 text-white ring-gray-800",
+  resolved: "bg-green-50 text-green-800 ring-green-200",
 };
 export function StatusBadge({ value }: { value: Status }) {
   return <span className={cn(base, "ring-1 ring-inset", STATUS_STYLE[value])}>{STATUS_LABEL[value]}</span>;
@@ -66,7 +66,7 @@ export function StatusBadge({ value }: { value: Status }) {
 const SENT_STYLE: Record<string, string> = {
   negative: "text-red-700",
   neutral: "text-zinc-500",
-  positive: "text-emerald-700",
+  positive: "text-green-800",
 };
 export function SentimentTag({ value }: { value: string }) {
   return <span className={cn("text-[11px] font-medium capitalize", SENT_STYLE[value] ?? "text-zinc-500")}>{value}</span>;
@@ -75,10 +75,10 @@ export function SentimentTag({ value }: { value: string }) {
 export function Tag({ children, tone = "zinc" }: { children: React.ReactNode; tone?: "zinc" | "blue" | "red" | "amber" | "green" }) {
   const tones = {
     zinc: "bg-zinc-100 text-zinc-700",
-    blue: "bg-blue-50 text-blue-700",
+    blue: "bg-[#F3F4F6] text-gray-800 ring-1 ring-inset ring-gray-200",
     red: "bg-red-50 text-red-700",
     amber: "bg-amber-50 text-amber-800",
-    green: "bg-emerald-50 text-emerald-700",
+    green: "bg-green-50 text-green-800",
   };
   return <span className={cn(base, "font-mono font-normal", tones[tone])}>{children}</span>;
 }

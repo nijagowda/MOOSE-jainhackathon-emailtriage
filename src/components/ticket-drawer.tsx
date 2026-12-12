@@ -97,7 +97,7 @@ export function TicketDrawer({ ticketId, onClose, onChanged }: { ticketId: numbe
           </div>
           <div className="flex items-center gap-1">
             {t && (
-              <Link href={`/tickets/${t.id}`} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-blue-700 hover:bg-blue-50">
+              <Link href={`/tickets/${t.id}`} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-green-800 hover:bg-green-50">
                 Full ticket <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
             )}

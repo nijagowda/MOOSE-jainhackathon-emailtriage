@@ -1,9 +1,10 @@
 @import "tailwindcss";
 
-/* Neutral, light enterprise palette. Colour is reserved for meaning (priority, SLA, category). */
+/* ResolveIQ palette: white surfaces, forest green #166534 (brand, primary, resolved), deep red #B91C1C
+   (critical, breach = red-700), charcoal #111827 text, soft gray #F3F4F6 secondary surfaces. */
 :root {
-  --background: #fafafa;
-  --foreground: #18181b;
+  --background: #ffffff;
+  --foreground: #111827;
 }
 
 @theme inline {
@@ -22,7 +23,7 @@ body {
 }
 
 ::selection {
-  background: #dbeafe;
+  background: #dcfce7;
 }
 
 .tabular {

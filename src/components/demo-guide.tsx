@@ -80,7 +80,7 @@ export function DemoGuide() {
       done: !!incident,
       title: "Cross-customer incident",
       detail: incident ? `${t?.openIncidents ?? 1} incident(s): similar reports linked, not merged` : "3+ customers, same problem, within 2h.",
-      action: incident && <GuideLink href="/">Dashboard</GuideLink>,
+      action: incident && <GuideLink href="/dashboard">Dashboard</GuideLink>,
     },
     {
       done: !!resolved,
@@ -95,7 +95,7 @@ export function DemoGuide() {
     <aside className="fixed bottom-4 right-4 z-40 w-[320px] rounded-lg border border-zinc-200 bg-white shadow-xl" aria-label="Demo guide">
       <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold">
-          <Compass className="h-4 w-4 text-blue-600" /> Demo guide
+          <Compass className="h-4 w-4 text-green-800" /> Demo guide
           <span className="font-normal text-zinc-400 tabular">
             {doneCount}/{steps.length}
           </span>
@@ -105,12 +105,12 @@ export function DemoGuide() {
         </Button>
       </div>
       <div className="h-1 bg-zinc-100">
-        <div className="h-full bg-blue-600 transition-all" style={{ width: `${(doneCount / steps.length) * 100}%` }} />
+        <div className="h-full bg-green-800 transition-all" style={{ width: `${(doneCount / steps.length) * 100}%` }} />
       </div>
       <ol className="max-h-[60vh] space-y-0.5 overflow-y-auto p-2">
         {steps.map((s) => (
           <li key={s.title} className="flex items-start gap-2 rounded-md px-1.5 py-1.5">
-            {s.done ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <Circle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300" />}
+            {s.done ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-700" /> : <Circle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300" />}
             <div className="min-w-0 flex-1">
               <div className={cn("text-[12px] font-medium", s.done ? "text-zinc-900" : "text-zinc-700")}>{s.title}</div>
               <div className="text-[11px] leading-snug text-zinc-500">{s.detail}</div>
