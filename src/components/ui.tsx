@@ -148,3 +148,17 @@ export function PageHeader({ title, description, actions }: { title: string; des
     </div>
   );
 }
+
+/** A small "i" that explains a setting on hover or keyboard focus, so labels can stay short. */
+export function Hint({ children, className, align = "center" }: { children: ReactNode; className?: string; align?: "center" | "end" }) {
+  return (
+    <span className={cn("group/hint relative inline-flex align-middle", className)}>
+      <span tabIndex={0} aria-label="More info" className="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full text-[10px] font-semibold text-zinc-400 ring-1 ring-inset ring-zinc-300 transition hover:text-zinc-700 hover:ring-zinc-400 focus:outline-none focus-visible:ring-green-700">
+        i
+      </span>
+      <span role="tooltip" className={cn("pointer-events-none invisible absolute bottom-full z-40 mb-1.5 w-64 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-[11px] font-normal normal-case leading-snug tracking-normal text-white opacity-0 shadow-lg transition group-hover/hint:visible group-hover/hint:opacity-100 group-focus-within/hint:visible group-focus-within/hint:opacity-100", align === "end" ? "right-0" : "left-1/2 -translate-x-1/2")}>
+        {children}
+      </span>
+    </span>
+  );
+}

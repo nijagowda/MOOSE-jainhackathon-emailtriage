@@ -24,5 +24,9 @@ export const POST = handle(async (req: Request) => {
   const account = accountFromRequest(req);
   if (!account) return fail("Please log in to continue.", 401);
   const input = Body.parse(await readJson(req));
+  // An Operations key acts with Operations rights, so only someone working as Operations right now (password re-checked) can make one.
+  if (input.role === "operations" && account.role !== "operations") {
+    return fail("Switch to Operations first to create an Operations key. It asks for your password.", 403);
+  }
   return ok(createApiKey(account.companyId, account.userId, input), 201);
 });

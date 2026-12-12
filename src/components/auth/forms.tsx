@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, PlayCircle } from "lucide-react";
 import { cn } from "@/lib/format";
 
@@ -28,7 +27,7 @@ const safeNext = (n?: string) => (n && n.startsWith("/") && !n.startsWith("//") 
 function Field({ id, label, hint, error, ...input }: { id: string; label: string; hint?: string; error?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <div>
-      <label htmlFor={id} className="mb-1 block text-[13px] font-medium text-zinc-800">
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-zinc-700">
         {label}
       </label>
       <input
@@ -37,7 +36,7 @@ function Field({ id, label, hint, error, ...input }: { id: string; label: string
         aria-invalid={!!error}
         aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
         className={cn(
-          "h-10 w-full rounded-md border bg-white px-3 text-[14px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2",
+          "h-11 w-full rounded-xl border bg-white px-3.5 text-[14px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2",
           error ? "border-red-400 focus:ring-red-200" : "border-zinc-300 focus:border-green-700 focus:ring-green-700/20",
         )}
         {...input}
@@ -57,21 +56,20 @@ function Field({ id, label, hint, error, ...input }: { id: string; label: string
 
 function Banner({ text }: { text: string }) {
   return (
-    <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800">
+    <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800">
       {text}
     </div>
   );
 }
 
-const primaryBtn = "inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-green-800 px-4 text-[14px] font-medium text-white hover:bg-green-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-800/40 focus-visible:ring-offset-2 disabled:opacity-60";
+const primaryBtn = "inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-green-800 px-4 text-[14px] font-medium text-white hover:bg-green-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-800/40 focus-visible:ring-offset-2 disabled:opacity-60";
 
-export function DemoButton({ className, label = "Try the demo workspace", next, primary }: { className?: string; label?: string; next?: string; primary?: boolean }) {
-  const router = useRouter();
+export function DemoButton({ className, label = "Try the demo workspace", next, primary, light }: { className?: string; label?: string; next?: string; primary?: boolean; light?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   return (
     <div className="w-full">
-      <button
+      <button data-tour="demo-button"
         type="button"
         disabled={busy}
         onClick={async () => {
@@ -79,20 +77,21 @@ export function DemoButton({ className, label = "Try the demo workspace", next, 
           setErr(null);
           const r = await post("/api/auth/demo");
           if (r.ok) {
-            router.replace(safeNext(next));
-            router.refresh();
+            // Full load: nothing rendered for a previous session can be reused.
+            window.location.assign(safeNext(next));
           } else {
             setErr(r.error ?? "Couldn't open the demo.");
             setBusy(false);
           }
         }}
         className={cn(
-          "inline-flex h-10 w-full items-center justify-center gap-2 rounded-md px-4 text-[14px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-800/40 focus-visible:ring-offset-2 disabled:opacity-60",
-          primary ? "bg-green-800 text-white hover:bg-green-900" : "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50",
+          "inline-flex h-10 w-full items-center justify-center gap-2 px-4 text-[14px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-800/40 focus-visible:ring-offset-2 disabled:opacity-60",
+          "rounded-full",
+          light ? "bg-white font-semibold text-green-900 shadow-sm hover:bg-green-50" : primary ? "bg-green-800 text-white hover:bg-green-900" : "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50",
           className,
         )}
       >
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlayCircle className={cn("h-4 w-4", primary ? "text-white" : "text-green-800")} />} {label}
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlayCircle className={cn("h-4 w-4", primary && !light ? "text-white" : "text-green-800")} />} {label}
       </button>
       {err && <p className="mt-1 text-center text-[12px] text-red-700">{err}</p>}
     </div>
@@ -108,7 +107,6 @@ function Divider() {
 }
 
 export function LoginForm({ next }: { next?: string }) {
-  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fe, setFe] = useState<Fields>({});
@@ -124,8 +122,7 @@ export function LoginForm({ next }: { next?: string }) {
           setError(null);
           const r = await post("/api/auth/login", { email: f.get("email"), password: f.get("password") });
           if (r.ok) {
-            router.replace(safeNext(next));
-            router.refresh();
+            window.location.assign(safeNext(next));
             return;
           }
           setFe(r.fieldErrors);
@@ -141,14 +138,13 @@ export function LoginForm({ next }: { next?: string }) {
         </button>
       </form>
       <Divider />
-      <DemoButton next={next} />
+      <DemoButton next={next} className="h-11" />
       <p className="mt-2 text-center text-[12px] text-zinc-500">No sign-up needed. Opens a shared workspace with a sample inbox.</p>
     </>
   );
 }
 
 export function RegisterForm() {
-  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fe, setFe] = useState<Fields>({});
@@ -164,8 +160,8 @@ export function RegisterForm() {
           setError(null);
           const r = await post("/api/auth/register", { companyName: f.get("companyName"), name: f.get("name"), email: f.get("email"), password: f.get("password") });
           if (r.ok) {
-            router.replace("/mission");
-            router.refresh();
+            // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load on purpose: the session just changed
+            window.location.assign("/mission");
             return;
           }
           setFe(r.fieldErrors);

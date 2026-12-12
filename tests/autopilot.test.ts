@@ -31,6 +31,17 @@ describe("autopilot", () => {
     expect(outbox(t.id)[0].body).toContain("10% off");
   });
 
+  it("a follow-up with a new subject after autopilot closed the refund goes back into the same ticket", async () => {
+    await ingestAndProcess([mail("pia@example.com", "Charged twice for order ORD-71200", "I was charged twice for order ORD-71200. Please refund the duplicate charge of $24.99.", { received_at: ago(3) })]);
+    const t = ticketOf("Charged twice for order ORD-71200")!;
+    expect(t.status).toBe("resolved");
+    await ingestAndProcess([mail("pia@example.com", "Still no response!!", "Any update?", { received_at: ago(0.5) })]);
+    expect(emailBySubject("Still no response!!").ticketId).toBe(t.id);
+    expect(getDb().select().from(s.tickets).all()).toHaveLength(1);
+    // never refunded twice
+    expect(getDb().select().from(s.orders).where(eq(s.orders.orderId, "71200")).get()!.refundedAmount).toBe(24.99);
+  });
+
   it("refunds a small, recent order automatically and never refunds it twice", async () => {
     await ingestAndProcess([mail("dan@example.com", "Charged twice for order ORD-71200", "I was charged twice for order ORD-71200. Please refund the duplicate charge of $24.99.")]);
     const t = ticketOf("Charged twice for order ORD-71200")!;

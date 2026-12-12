@@ -133,6 +133,52 @@ describe("thread matching", () => {
     expect(emailBySubject("hello?").ticketId).toBe(target.id);
     expect(() => resolveReview(e.id, { type: "new" })).toThrow(/not awaiting/);
   });
+
+  it("a follow-up after the ticket was closed reopens it instead of starting a new ticket", async () => {
+    await ingestAndProcess([{ from_email: "p@x.com", subject: "Refund for damaged blender ORD-55120", body: "My blender ORD-55120 arrived cracked. Please refund.", received_at: ago(6) }]);
+    const first = ticketOf("Refund for damaged blender ORD-55120")!;
+    changeStatus(getDb(), first.id, "resolved", Date.now() - 5 * H, "system");
+    await ingestAndProcess([{ from_email: "p@x.com", subject: "Still no response!!", body: "Any update?", received_at: ago(1) }]);
+    expect(emailBySubject("Still no response!!").ticketId).toBe(first.id);
+    expect(getDb().select().from(s.tickets).all()).toHaveLength(1);
+    expect(getDb().select().from(s.tickets).where(eq(s.tickets.id, first.id)).get()!.status).not.toBe("resolved");
+  });
+
+  it("a closed ticket is not reopened by a follow-up when the customer has another open ticket", async () => {
+    await ingestAndProcess([
+      { from_email: "q@x.com", subject: "Bulk upload error", body: "Bulk product upload fails with Unexpected token error at row 120.", received_at: ago(8) },
+      { from_email: "q@x.com", subject: "Billed twice", body: "I was billed twice for the Business plan, please refund one charge.", received_at: ago(7) },
+    ]);
+    changeStatus(getDb(), ticketOf("Bulk upload error")!.id, "resolved", Date.now() - 6 * H, "system");
+    await ingestAndProcess([{ from_email: "q@x.com", subject: "hello?", body: "Any update?", received_at: ago(1) }]);
+    expect(emailBySubject("hello?").ticketId).toBe(ticketOf("Billed twice")!.id);
+  });
+
+  it("a reply from the customer's other address goes to review and a person can merge it", async () => {
+    await ingestAndProcess([
+      { message_id: "m1@acme", from_email: "rahul@acme.example", subject: "Can't log in - 2FA codes never arrive", body: "Team locked out, 2FA codes never arrive. Account ACC-88104.", received_at: ago(4) },
+    ]);
+    await ingestAndProcess([
+      { message_id: "m2@home", in_reply_to: "m1@acme", from_email: "rahul@home.example", subject: "Re: Can't log in - 2FA codes never arrive", body: "Writing from my personal email. Still locked out of ACC-88104.", received_at: ago(1) },
+    ]);
+    const e = emailBySubject("Re: Can't log in - 2FA codes never arrive");
+    expect(e.status).toBe("needs_review");
+    expect(getDb().select().from(s.tickets).all()).toHaveLength(1);
+    const target = ticketOf("Can't log in - 2FA codes never arrive")!;
+    resolveReview(e.id, { type: "merge", ticketId: target.id });
+    expect(emailBySubject("Re: Can't log in - 2FA codes never arrive").ticketId).toBe(target.id);
+  });
+
+  it("an unrelated customer's ticket still cannot be chosen when reviewing", async () => {
+    await ingestAndProcess([
+      { message_id: "n1@a", from_email: "one@a.example", subject: "Promo code broken", body: "Promo code SAVE20 fails at checkout.", received_at: ago(4) },
+      { from_email: "two@b.example", subject: "Refund please", body: "Please refund order ORD-70001, it never arrived.", received_at: ago(3) },
+    ]);
+    await ingestAndProcess([{ message_id: "n2@c", in_reply_to: "n1@a", from_email: "three@c.example", subject: "Re: Promo code broken", body: "Same here, SAVE20 fails.", received_at: ago(1) }]);
+    const e = emailBySubject("Re: Promo code broken");
+    expect(e.status).toBe("needs_review");
+    expect(() => resolveReview(e.id, { type: "merge", ticketId: ticketOf("Refund please")!.id })).toThrow(/another customer/);
+  });
 });
 
 describe("SLA, escalation & workflow", () => {

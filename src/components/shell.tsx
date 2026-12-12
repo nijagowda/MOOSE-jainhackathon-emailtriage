@@ -3,14 +3,15 @@
 import Link from "next/link";
 import { Logo } from "./logo";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
-import { Building2, Clock, Compass, Headset, Inbox, KanbanSquare, LayoutDashboard, LogOut, RotateCcw, Search, Settings, Sparkles, Wrench, Zap } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Building2, Clock, Compass, Headset, Inbox, KanbanSquare, LayoutDashboard, Lock, LogOut, RotateCcw, Search, Settings, Wrench, Zap } from "lucide-react";
 import { TeamProvider, useTeam, type TeamRole } from "@/lib/team";
 import { useServerClock } from "@/lib/api";
 import { OpsProvider, useOps } from "@/lib/ops";
 import { cn, fmtDuration } from "@/lib/format";
 import { CommandPalette } from "./command";
 import { DemoGuide } from "./demo-guide";
+import { OPEN_CHECKLIST_EVENT, startTour } from "./tour";
 
 export interface ShellAccount {
   companyName: string;
@@ -18,12 +19,13 @@ export interface ShellAccount {
   email: string;
   isDemo: boolean;
   role: TeamRole;
+  opsUntil: number | null;
 }
 
 export function AppShell({ children, account }: { children: React.ReactNode; account: ShellAccount }) {
   return (
     <OpsProvider>
-      <TeamProvider initialRole={account.role}>
+      <TeamProvider initialRole={account.role} isDemo={account.isDemo} initialOpsUntil={account.opsUntil}>
         <Shell account={account}>{children}</Shell>
         <CommandPalette />
         <DemoGuide />
@@ -38,6 +40,13 @@ function Shell({ children, account }: { children: React.ReactNode; account: Shel
   const nowMs = useServerClock(metrics?.serverNow);
   const offset = metrics?.clockOffsetMs ?? 0;
   const t = metrics?.totals;
+
+  // The tour's last step offers the live proof checklist.
+  useEffect(() => {
+    const open = () => setGuideOpen(true);
+    window.addEventListener(OPEN_CHECKLIST_EVENT, open);
+    return () => window.removeEventListener(OPEN_CHECKLIST_EVENT, open);
+  }, [setGuideOpen]);
 
   // Badges point at what needs a human: emails awaiting review, tickets past their SLA.
   const nav = [
@@ -96,51 +105,64 @@ function Shell({ children, account }: { children: React.ReactNode; account: Shel
             </Link>
           ))}
         </nav>
-        <div className="space-y-2 border-t border-zinc-100 p-3 text-[11px]">
+        <div className="space-y-2.5 border-t border-zinc-100 p-3 text-[11px]">
           <TeamSwitch />
-          <AccountBox account={account} />
-          <button
-            onClick={() => setGuideOpen(!guideOpen)}
-            className={cn("flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 font-medium", guideOpen ? "bg-green-50 text-green-800" : "text-zinc-600 hover:bg-zinc-50")}
-          >
-            <Compass className="h-3.5 w-3.5" /> {guideOpen ? "Hide demo guide" : "Demo guide"}
-          </button>
-          <div className="flex items-center gap-1.5 text-zinc-500">
-            <Sparkles className="h-3.5 w-3.5" />
-            {metrics ? metrics.aiMode === "ai" ? <span>AI analysis on{metrics.totals.autopilotOn ? " · autopilot on" : ""}</span> : <span className="text-amber-700">Rules-only mode (no AI key)</span> : <span>Checking AI…</span>}
-          </div>
-          <div className="rounded-md border border-zinc-200 p-1.5">
-            <div className="flex items-center gap-1.5 text-zinc-600">
-              <Clock className="h-3.5 w-3.5" />
-              <span className="tabular font-medium">{metrics ? new Date(nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—"}</span>
-              {offset !== 0 && <span className="ml-auto rounded bg-amber-100 px-1 font-semibold text-amber-800">+{fmtDuration(offset)}</span>}
+
+          {/* Demo tools: the clock moves deadlines forward so escalations can be shown live. */}
+          <div className="rounded-xl bg-zinc-50 p-2 ring-1 ring-inset ring-zinc-200/70">
+            <div className="flex items-center gap-1.5">
+              <Clock className="h-3.5 w-3.5 text-zinc-400" aria-hidden />
+              <span className="tabular text-[12px] font-semibold text-zinc-800" title="Demo clock: move it forward to see deadlines escalate">
+                {metrics ? new Date(nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}
+              </span>
+              {offset !== 0 && <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-800">+{fmtDuration(offset)}</span>}
+              <button
+                onClick={() => (guideOpen ? setGuideOpen(false) : startTour("mission"))}
+                title={guideOpen ? "Hide the proof checklist" : "Guided tour of every screen"}
+                aria-label={guideOpen ? "Hide the proof checklist" : "Start the guided tour"}
+                className={cn("ml-auto flex h-6 w-6 items-center justify-center rounded-full transition", guideOpen ? "bg-green-800 text-white" : "text-zinc-500 hover:bg-white hover:text-zinc-900")}
+              >
+                <Compass className="h-3.5 w-3.5" />
+              </button>
             </div>
             <div className="mt-1.5 flex gap-1">
               {[60, 180, 1440].map((m) => (
-                <button key={m} onClick={() => void advanceClock(m)} className="flex-1 rounded border border-zinc-200 py-0.5 font-medium text-zinc-700 hover:bg-zinc-50" title={`Move the demo clock forward ${m / 60}h`}>
+                <button key={m} onClick={() => void advanceClock(m)} className="h-6 flex-1 rounded-full bg-white text-[11px] font-medium text-zinc-700 ring-1 ring-inset ring-zinc-200 transition hover:ring-zinc-300" title={`Move the demo clock forward ${m === 1440 ? "1 day" : `${m / 60}h`}`}>
                   {m === 1440 ? "+1d" : `+${m / 60}h`}
                 </button>
               ))}
-              <button onClick={() => void resetClock()} disabled={offset === 0} className="rounded border border-zinc-200 px-1.5 py-0.5 text-zinc-600 hover:bg-zinc-50 disabled:opacity-40" title="Reset to real time" aria-label="Reset demo clock">
+              <button onClick={() => void resetClock()} disabled={offset === 0} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-zinc-600 ring-1 ring-inset ring-zinc-200 transition hover:ring-zinc-300 disabled:opacity-40" title="Back to real time" aria-label="Reset demo clock">
                 <RotateCcw className="h-3 w-3" />
               </button>
             </div>
           </div>
+
+          <AccountBox account={account} ai={metrics ? (metrics.aiMode === "ai" ? "on" : "rules") : "checking"} />
         </div>
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 items-center gap-1 border-b border-zinc-200 bg-white px-3 md:hidden">
-          {nav.map(({ href, label, badge }) => (
-            <Link key={href} href={href} className={cn("flex items-center gap-1 rounded px-2 py-1 text-xs font-medium", isActive(href) ? "bg-zinc-100" : "text-zinc-600")}>
-              {label}
-              {badge && <span className={cn("rounded-full px-1 text-[10px] font-semibold", badge.tone === "red" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800")}>{badge.n}</span>}
-            </Link>
-          ))}
-          <button onClick={() => setPaletteOpen(true)} className="ml-auto rounded p-1.5 text-zinc-500" aria-label="Search">
-            <Search className="h-4 w-4" />
-          </button>
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
+        <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white md:hidden">
+          <div className="flex h-12 items-center gap-2 px-3">
+            <Logo href="/mission" />
+            <span className="flex-1" />
+            <PhoneTeamToggle />
+            <button onClick={() => setPaletteOpen(true)} className="rounded-full p-2 text-zinc-500 hover:bg-zinc-100" aria-label="Search">
+              <Search className="h-4 w-4" />
+            </button>
+            <button onClick={() => void signOut()} className="rounded-full p-2 text-zinc-500 hover:bg-zinc-100" aria-label="Sign out">
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+          <nav aria-label="Sections" className="flex gap-1 overflow-x-auto px-2 pb-2 [scrollbar-width:none]">
+            {nav.map(({ href, label, badge }) => (
+              <Link key={href} href={href} className={cn("flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium", isActive(href) ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600")}>
+                {label}
+                {badge && <span className={cn("rounded-full px-1 text-[10px] font-semibold", badge.tone === "red" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800")}>{badge.n}</span>}
+              </Link>
+            ))}
+          </nav>
         </header>
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-5 py-6">{children}</main>
+        <main className="mx-auto w-full min-w-0 max-w-[1400px] flex-1 px-4 py-5 md:px-5 md:py-6">{children}</main>
       </div>
     </div>
   );
@@ -148,15 +170,14 @@ function Shell({ children, account }: { children: React.ReactNode; account: Shel
 
 /** Demo role switch: work as the Support team or the Operations team (saved per login session). */
 function TeamSwitch() {
-  const { role, switching, setRole } = useTeam();
+  const { role, switching, setRole, isDemo, opsUntil } = useTeam();
   const opts: Array<{ r: TeamRole; label: string; icon: typeof Headset }> = [
     { r: "support", label: "Support", icon: Headset },
     { r: "operations", label: "Operations", icon: Wrench },
   ];
   return (
-    <div>
-      <div className="mb-1 px-0.5 font-medium text-zinc-500">Working as</div>
-      <div role="radiogroup" aria-label="Working as team" className="grid grid-cols-2 gap-0.5 rounded-md bg-[#F3F4F6] p-0.5">
+    <div title={isDemo ? "Demo: switch teams freely. In a company account, Operations asks for your password." : undefined}>
+      <div role="radiogroup" aria-label="Working as team" className="grid grid-cols-2 gap-0.5 rounded-full bg-zinc-100 p-0.5">
         {opts.map(({ r, label, icon: Icon }) => (
           <button
             key={r}
@@ -165,42 +186,96 @@ function TeamSwitch() {
             disabled={switching}
             onClick={() => void setRole(r)}
             className={cn(
-              "inline-flex items-center justify-center gap-1 rounded px-1.5 py-1 font-medium transition-colors disabled:opacity-60",
-              role === r ? (r === "operations" ? "bg-green-800 text-white shadow-sm" : "bg-white text-zinc-900 shadow-sm") : "text-zinc-600 hover:text-zinc-900",
+              "inline-flex h-7 items-center justify-center gap-1 rounded-full px-1.5 text-[12px] font-medium transition disabled:opacity-60",
+              role === r ? (r === "operations" ? "bg-green-800 text-white shadow-sm" : "bg-white text-zinc-900 shadow-sm") : "text-zinc-500 hover:text-zinc-900",
             )}
           >
-            <Icon className="h-3 w-3" /> {label}
+            <Icon className="h-3.5 w-3.5" /> {label}
+            {r === "operations" && !isDemo && role !== "operations" && <Lock className="h-2.5 w-2.5 opacity-60" aria-label="asks for your password" />}
           </button>
         ))}
       </div>
+      {!isDemo && role === "operations" && opsUntil && (
+        <p className="mt-1 flex items-center justify-center gap-1 text-[10px] text-zinc-400">
+          <Lock className="h-2.5 w-2.5" /> Operations until <LocalTime ms={opsUntil} />
+        </p>
+      )}
     </div>
   );
 }
 
-function AccountBox({ account }: { account: ShellAccount }) {
+function AccountBox({ account, ai }: { account: ShellAccount; ai: "on" | "rules" | "checking" }) {
   const [busy, setBusy] = useState(false);
-  async function signOut() {
-    setBusy(true);
-    await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
-    window.location.assign("/login");
-  }
+  const initials = account.companyName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase();
+  const aiText = ai === "on" ? "AI on" : ai === "rules" ? "Rules only" : "Checking AI";
   return (
-    <div className="rounded-md bg-[#F3F4F6] px-2 py-1.5">
-      <div className="flex items-center gap-1.5">
-        <Building2 className="h-3.5 w-3.5 shrink-0 text-green-800" aria-hidden />
-        <span className="truncate text-[12px] font-semibold text-zinc-900" title={account.companyName}>
-          {account.companyName}
-        </span>
-        {account.isDemo && <span className="ml-auto shrink-0 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800">DEMO</span>}
+    <div className="flex items-center gap-2 px-0.5">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-green-800 text-[11px] font-semibold text-white" aria-hidden>
+        {initials || <Building2 className="h-3.5 w-3.5" />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1">
+          <span className="truncate text-[12px] font-semibold text-zinc-900" title={account.companyName}>
+            {account.companyName}
+          </span>
+        </div>
+        <div
+          className="flex items-center gap-1 text-zinc-500"
+          title={ai === "rules" ? "No AI key answered: emails are sorted by the built-in rules" : ai === "on" ? `Emails are read by AI · signed in as ${account.userName} (${account.email})` : undefined}
+        >
+          <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", ai === "on" ? "bg-green-600" : ai === "rules" ? "bg-amber-500" : "bg-zinc-300")} />
+          <span className="truncate">{aiText}</span>
+          {account.isDemo && <span className="ml-0.5 shrink-0 rounded-full bg-amber-100 px-1.5 text-[9px] font-semibold text-amber-800">DEMO</span>}
+        </div>
       </div>
-      <div className="mt-0.5 flex items-center justify-between gap-2">
-        <span className="truncate text-zinc-500" title={account.email}>
-          {account.userName}
-        </span>
-        <button onClick={() => void signOut()} disabled={busy} className="inline-flex shrink-0 items-center gap-1 font-medium text-zinc-600 hover:text-zinc-900 disabled:opacity-50">
-          <LogOut className="h-3 w-3" /> {account.isDemo ? "Exit demo" : "Sign out"}
-        </button>
-      </div>
+      <button
+        onClick={() => {
+          setBusy(true);
+          void signOut();
+        }}
+        disabled={busy}
+        title={account.isDemo ? "Exit demo" : "Sign out"}
+        aria-label={account.isDemo ? "Exit demo" : "Sign out"}
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
+      >
+        <LogOut className="h-3.5 w-3.5" />
+      </button>
     </div>
+  );
+}
+
+const noSubscribe = () => () => {};
+/** A time in the visitor's own clock and locale. Rendered in the browser only, so server and client HTML always match. */
+function LocalTime({ ms }: { ms: number }) {
+  const client = useSyncExternalStore(noSubscribe, () => true, () => false);
+  return <>{client ? new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""}</>;
+}
+
+async function signOut() {
+  await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full reload clears every cached page of the old account
+  window.location.assign("/login");
+}
+
+/** Phone header: one tap switches team (Operations still asks for the password). */
+function PhoneTeamToggle() {
+  const { role, switching, setRole } = useTeam();
+  const ops = role === "operations";
+  return (
+    <button
+      onClick={() => setRole(ops ? "support" : "operations")}
+      disabled={switching}
+      aria-label={ops ? "Working as Operations. Switch to Support" : "Working as Support. Switch to Operations"}
+      className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold", ops ? "bg-green-800 text-white" : "bg-zinc-100 text-zinc-700")}
+    >
+      {ops ? <Wrench className="h-3 w-3" /> : <Headset className="h-3 w-3" />}
+      {ops ? "Operations" : "Support"}
+    </button>
   );
 }

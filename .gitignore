@@ -42,3 +42,6 @@ next-env.d.ts
 
 !.env.example
 /data/
+
+# local QA credentials
+/test-data/*.local.md

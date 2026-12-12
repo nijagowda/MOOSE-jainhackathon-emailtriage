@@ -20,12 +20,19 @@ export interface Account {
   isDemo: boolean;
   /** Team this login session is working as (switchable in the sidebar). */
   role: TeamRole;
+  /** When Operations access ends (ms). Null for Support, and for the demo, where switching is free. */
+  opsUntil?: number | null;
 }
+
+/** How long Operations access lasts after the password is re-entered. */
+export const OPS_ACCESS_MS = 30 * 60_000;
 
 const SESSION_DAYS = 7;
 export const SESSION_MAX_AGE_S = SESSION_DAYS * 24 * 3600;
 
-type Holder = { db: Database.Database | null; path: string | null };
+type Holder = { db: Database.Database | null; path: string | null; schema?: number };
+/** Bump when a column is added below, so a connection kept across dev reloads is upgraded too. */
+const SCHEMA = 2;
 const g = globalThis as unknown as { __authDb?: Holder };
 g.__authDb ??= { db: null, path: null };
 
@@ -39,7 +46,10 @@ function authPath() {
 function db(): Database.Database {
   const h = g.__authDb!;
   const file = authPath();
-  if (h.db && h.path === file) return h.db;
+  if (h.db && h.path === file) {
+    if (h.schema !== SCHEMA) upgrade(h.db, h);
+    return h.db;
+  }
   h.db?.close();
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
   const d = new Database(file);
@@ -83,11 +93,17 @@ function db(): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS api_keys_company ON api_keys(company_id);
   `);
-  const cols = d.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
-  if (!cols.some((c) => c.name === "role")) d.exec("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'support'");
+  upgrade(d, h);
   h.db = d;
   h.path = file;
   return d;
+}
+
+function upgrade(d: Database.Database, h: Holder) {
+  const cols = d.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === "role")) d.exec("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'support'");
+  if (!cols.some((c) => c.name === "ops_until")) d.exec("ALTER TABLE sessions ADD COLUMN ops_until INTEGER");
+  h.schema = SCHEMA;
 }
 
 /** For tests. */
@@ -184,20 +200,46 @@ export function accountForSession(token: string | undefined | null): Account | n
   if (!token || token.length > 200) return null;
   const row = db()
     .prepare(
-      `SELECT u.id, u.name, u.email, c.id AS company_id, c.name AS company_name, s.expires_at, s.role
+      `SELECT u.id, u.name, u.email, c.id AS company_id, c.name AS company_name, s.expires_at, s.role, s.ops_until
        FROM sessions s JOIN users u ON u.id = s.user_id JOIN companies c ON c.id = u.company_id
        WHERE s.token_hash = ?`,
     )
-    .get(tokenHash(token)) as { id: number; name: string; email: string; company_id: string; company_name: string; expires_at: number; role: string } | undefined;
-  if (!row || row.expires_at < Date.now()) return null;
-  const role: TeamRole = row.role === "operations" ? "operations" : "support";
-  return { userId: row.id, userName: row.name, email: row.email, companyId: row.company_id, companyName: row.company_name, isDemo: row.company_id === DEMO_COMPANY_ID, role };
+    .get(tokenHash(token)) as { id: number; name: string; email: string; company_id: string; company_name: string; expires_at: number; role: string; ops_until: number | null } | undefined;
+  const now = Date.now();
+  if (!row || row.expires_at < now) return null;
+  const isDemo = row.company_id === DEMO_COMPANY_ID;
+  // Operations rights only last while the password check is fresh (the demo has no password, so it stays free).
+  const ops = row.role === "operations" && (isDemo || (row.ops_until ?? 0) >= now);
+  const role: TeamRole = ops ? "operations" : "support";
+  return { userId: row.id, userName: row.name, email: row.email, companyId: row.company_id, companyName: row.company_name, isDemo, role, opsUntil: ops && !isDemo ? row.ops_until : null };
 }
 
-/** Switches the team this session works as. Stored per login session, so people sharing the demo don't affect each other. */
-export function setSessionRole(token: string | undefined | null, role: TeamRole): boolean {
-  if (!token) return false;
-  return db().prepare("UPDATE sessions SET role = ? WHERE token_hash = ? AND expires_at >= ?").run(role, tokenHash(token), Date.now()).changes > 0;
+export type RoleSwitchResult = { ok: true; opsUntil: number | null } | { ok: false; reason: "no_session" | "password_required" | "wrong_password" };
+
+/**
+ * Switches the team this session works as. Stored per login session, so people sharing the demo don't affect each other.
+ * Moving to Operations needs the account password again (except in the password-less demo) and lasts OPS_ACCESS_MS.
+ * Moving back to Support never needs anything.
+ */
+export function setSessionRole(token: string | undefined | null, role: TeamRole, password?: string): RoleSwitchResult {
+  const account = accountForSession(token);
+  if (!token || !account) return { ok: false, reason: "no_session" };
+  const d = db();
+  const now = Date.now();
+  if (role === "support") {
+    d.prepare("UPDATE sessions SET role = 'support', ops_until = NULL WHERE token_hash = ?").run(tokenHash(token));
+    return { ok: true, opsUntil: null };
+  }
+  if (account.isDemo) {
+    d.prepare("UPDATE sessions SET role = 'operations', ops_until = NULL WHERE token_hash = ?").run(tokenHash(token));
+    return { ok: true, opsUntil: null };
+  }
+  if (!password) return { ok: false, reason: "password_required" };
+  const row = d.prepare("SELECT password_hash FROM users WHERE id = ?").get(account.userId) as { password_hash: string | null } | undefined;
+  if (!verifyPassword(password, row?.password_hash ?? null)) return { ok: false, reason: "wrong_password" };
+  const until = now + OPS_ACCESS_MS;
+  d.prepare("UPDATE sessions SET role = 'operations', ops_until = ? WHERE token_hash = ?").run(until, tokenHash(token));
+  return { ok: true, opsUntil: until };
 }
 
 export function deleteSession(token: string | undefined | null) {

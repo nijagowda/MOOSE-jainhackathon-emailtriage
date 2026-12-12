@@ -6,7 +6,7 @@ import { Ban, Bug, CornerDownRight, HelpCircle, ReceiptText } from "lucide-react
 import { api } from "@/lib/api";
 import { notifyDataChanged } from "@/lib/ops";
 import { cn } from "@/lib/format";
-import { Button, Input } from "./ui";
+import { Button, Hint, Input } from "./ui";
 
 export type Mode = "off" | "suggest" | "auto";
 export interface AutopilotSettings {
@@ -63,15 +63,15 @@ export function AutopilotRules({ value, onSaved }: { value: AutopilotSettings; o
     <div className="space-y-5">
       <div className="space-y-2.5">
         {ROWS.map(({ key, label, icon: Icon, auto }) => (
-          <div key={key} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-zinc-200 px-3 py-2.5">
-            <div className="flex min-w-0 flex-1 basis-64 items-start gap-2.5">
-              <Icon className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500" aria-hidden />
-              <div className="min-w-0">
-                <div className="text-[13px] font-semibold text-zinc-900">{label}</div>
-                <p className="text-xs leading-relaxed text-zinc-500">{s[key] === "off" ? "Autopilot leaves these to your team." : s[key] === "suggest" ? "Autopilot prepares the action; nothing happens until someone approves it." : auto}</p>
-              </div>
+          <div key={key} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl bg-zinc-50 px-3 py-2.5">
+            <div className="flex min-w-0 flex-1 basis-40 items-center gap-2.5">
+              <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", s[key] === "auto" ? "bg-green-100 text-green-800" : s[key] === "suggest" ? "bg-amber-50 text-amber-700" : "bg-zinc-200/70 text-zinc-500")}>
+                <Icon className="h-4 w-4" aria-hidden />
+              </span>
+              <span className="text-[13px] font-semibold text-zinc-900">{label}</span>
+              <Hint>{s[key] === "off" ? "Autopilot leaves these to your team." : s[key] === "suggest" ? "Autopilot prepares the action; nothing happens until someone approves it." : auto}</Hint>
             </div>
-            <div role="radiogroup" aria-label={`Autopilot for ${label}`} className="grid shrink-0 grid-cols-3 gap-0.5 rounded-md bg-[#F3F4F6] p-0.5">
+            <div role="radiogroup" aria-label={`Autopilot for ${label}`} className="grid shrink-0 grid-cols-3 gap-0.5 rounded-full bg-white p-0.5 ring-1 ring-zinc-200">
               {MODES.map((m) => (
                 <button
                   key={m.v}
@@ -80,8 +80,8 @@ export function AutopilotRules({ value, onSaved }: { value: AutopilotSettings; o
                   title={m.hint}
                   onClick={() => set(key, m.v)}
                   className={cn(
-                    "rounded px-3 py-1 text-xs font-medium transition-colors",
-                    s[key] === m.v ? (m.v === "auto" ? "bg-green-800 text-white shadow-sm" : m.v === "suggest" ? "bg-white text-zinc-900 shadow-sm" : "bg-zinc-600 text-white shadow-sm") : "text-zinc-600 hover:text-zinc-900",
+                    "rounded-full px-3.5 py-1 text-xs font-medium transition-colors",
+                    s[key] === m.v ? (m.v === "auto" ? "bg-green-700 text-white shadow-sm" : m.v === "suggest" ? "bg-amber-500 text-white shadow-sm" : "bg-zinc-600 text-white shadow-sm") : "text-zinc-600 hover:text-zinc-900",
                   )}
                 >
                   {m.label}
@@ -93,7 +93,7 @@ export function AutopilotRules({ value, onSaved }: { value: AutopilotSettings; o
       </div>
 
       <div>
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Limits</h4>
+        <h4 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Limits</h4>
         <div className="mt-2 grid gap-3 sm:grid-cols-2">
           <Field label={`Act alone only above ${Math.round(s.minConfidence * 100)}% confidence`} hint="Below this, the action waits for a person. Confidence comes from the AI and the rules engine agreeing.">
             <input type="range" min={50} max={99} step={1} value={Math.round(s.minConfidence * 100)} onChange={(e) => set("minConfidence", Number(e.target.value) / 100)} className="w-full accent-green-800" aria-label="Minimum confidence" />
@@ -111,17 +111,16 @@ export function AutopilotRules({ value, onSaved }: { value: AutopilotSettings; o
             </div>
           </Field>
         </div>
-        <label className="mt-3 flex items-start gap-2 text-xs text-zinc-600">
-          <input type="checkbox" checked={s.simulateOrders} onChange={(e) => set("simulateOrders", e.target.checked)} className="mt-0.5 accent-green-800" />
-          <span>
-            <span className="font-medium text-zinc-800">Simulate the order system.</span> No real shop database is connected, so an unknown order number gets a generated order. Turn off to send unknown orders to a person.
-          </span>
+        <label className="mt-3 flex items-center gap-2 text-[12px] font-medium text-zinc-700">
+          <input type="checkbox" checked={s.simulateOrders} onChange={(e) => set("simulateOrders", e.target.checked)} className="h-4 w-4 accent-green-700" />
+          Simulate the order system
+          <Hint>No real shop database is connected, so an unknown order number gets a generated order. Turn off to send unknown orders to a person.</Hint>
         </label>
       </div>
 
-      <div className="flex items-center justify-between gap-3 border-t border-zinc-100 pt-3">
-        <p className="text-xs text-zinc-500">The AI only reads and classifies. These rules, not the AI, decide every action.</p>
-        <Button variant="primary" onClick={() => void save()} loading={busy} disabled={!dirty}>
+      <div className="flex items-center justify-end gap-3 border-t border-zinc-100 pt-3">
+        {dirty && <span className="text-[12px] text-amber-700">Unsaved changes</span>}
+        <Button variant="primary" className="rounded-full" onClick={() => void save()} loading={busy} disabled={!dirty}>
           Save rules
         </Button>
       </div>
@@ -132,9 +131,11 @@ export function AutopilotRules({ value, onSaved }: { value: AutopilotSettings; o
 function Field({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1 text-xs font-medium text-zinc-700">{label}</div>
+      <div className="mb-1 flex items-center gap-1.5 text-[12px] font-medium text-zinc-600">
+        {label}
+        <Hint>{hint}</Hint>
+      </div>
       {children}
-      <p className="mt-1 text-[11px] leading-snug text-zinc-500">{hint}</p>
     </div>
   );
 }

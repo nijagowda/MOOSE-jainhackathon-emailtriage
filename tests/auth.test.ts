@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/server/db/client";
 import * as s from "@/server/db/schema";
-import { closeAuthDb, accountForSession, checkLogin, createSession, deleteSession, demoAccount, hashPassword, registerCompany, verifyPassword } from "@/server/auth/store";
+import { closeAuthDb, accountForSession, checkLogin, createSession, deleteSession, demoAccount, hashPassword, OPS_ACCESS_MS, registerCompany, setSessionRole, verifyPassword } from "@/server/auth/store";
 import { SESSION_COOKIE } from "@/server/auth/session";
 import { handle, ok } from "@/server/http";
 import { runAsTenant, DEMO_COMPANY_ID } from "@/server/tenant";
@@ -103,5 +103,65 @@ describe("API guard", () => {
     const asB = (await (await probe(req(`other=1; ${SESSION_COOKIE}=${createSession(b.userId)}`))).json()) as { data: { emails: string[] } };
     expect(asA.data.emails).toEqual(["only-a@a.com"]);
     expect(asB.data.emails).toEqual([]);
+  });
+});
+
+describe("switching to Operations", () => {
+  const call = async (route: (req: Request) => Promise<Response>, token: string, body: unknown) => {
+    const res = await route(new Request("http://localhost/api/x", { method: "POST", headers: { cookie: `${SESSION_COOKIE}=${token}`, "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, json: (await res.json()) as { ok: boolean; data?: { opsUntil: number | null }; details?: { code?: string } } };
+  };
+
+  it("a company account needs its password, and the access expires", async () => {
+    const { POST } = await import("@/app/api/auth/role/route");
+    const acc = registerCompany({ companyName: "Acme", name: "Ana", email: "ana@acme.com", password: "s3cretpass" });
+    const token = createSession(acc.userId);
+
+    const noPw = await call(POST, token, { role: "operations" });
+    expect(noPw.status).toBe(403);
+    expect(noPw.json.details?.code).toBe("password_required");
+    expect(accountForSession(token)?.role).toBe("support");
+
+    const wrong = await call(POST, token, { role: "operations", password: "nope-nope" });
+    expect(wrong.json.details?.code).toBe("wrong_password");
+    expect(accountForSession(token)?.role).toBe("support");
+
+    const right = await call(POST, token, { role: "operations", password: "s3cretpass" });
+    expect(right.json.ok).toBe(true);
+    const until = right.json.data!.opsUntil!;
+    expect(until - Date.now()).toBeGreaterThan(OPS_ACCESS_MS - 5000);
+    expect(accountForSession(token)?.role).toBe("operations");
+
+    // After 30 minutes the same session is Support again.
+    const realNow = Date.now;
+    Date.now = () => until + 1;
+    try {
+      expect(accountForSession(token)?.role).toBe("support");
+    } finally {
+      Date.now = realNow;
+    }
+
+    // Going back to Support never needs a password.
+    expect((await call(POST, token, { role: "support" })).json.ok).toBe(true);
+    expect(accountForSession(token)?.role).toBe("support");
+  });
+
+  it("the demo workspace switches freely", () => {
+    const token = createSession(demoAccount().userId);
+    expect(setSessionRole(token, "operations")).toEqual({ ok: true, opsUntil: null });
+    expect(accountForSession(token)?.role).toBe("operations");
+  });
+
+  it("only a session working as Operations can create an Operations agent key", async () => {
+    const { POST: rolePost } = await import("@/app/api/auth/role/route");
+    const { POST: keyPost } = await import("@/app/api/agent-keys/route");
+    const acc = registerCompany({ companyName: "Acme", name: "Ana", email: "ana@acme.com", password: "s3cretpass" });
+    const token = createSession(acc.userId);
+
+    expect((await call(keyPost, token, { name: "Bot", role: "operations", scope: "act" })).status).toBe(403);
+    expect((await call(keyPost, token, { name: "Bot", role: "support", scope: "act" })).status).toBe(201);
+
+    await call(rolePost, token, { role: "operations", password: "s3cretpass" });
+    expect((await call(keyPost, token, { name: "Ops bot", role: "operations", scope: "act" })).status).toBe(201);
   });
 });

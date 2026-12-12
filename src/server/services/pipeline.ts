@@ -339,7 +339,11 @@ export function resolveReview(emailId: number, action: { type: "merge"; ticketId
     if (action.type === "merge") {
       const t = tx.select().from(tickets).where(eq(tickets.id, action.ticketId)).get();
       if (!t) throw new Error("Ticket not found");
-      if (t.customerId !== email.customerId) throw new Error("Refused: cannot merge an email into another customer's ticket");
+      if (t.customerId !== email.customerId) {
+        // Only allowed when the matcher itself suggested this ticket (a reply from the customer's other address).
+        const suggested = tx.select().from(threadMatches).where(and(eq(threadMatches.emailId, emailId), eq(threadMatches.decision, "needs_review"))).all().some((m) => m.candidateTicketId === t.id);
+        if (!suggested) throw new Error("Refused: cannot merge an email into another customer's ticket");
+      }
       applyMatch(tx, email, c, { decision: "merge", ticketId: t.id, best: null, candidates: [], explanation: [`Merged into TKT-${t.id} by an agent after review.`] }, settings, nowMs, "user");
     } else {
       applyMatch(tx, email, c, { decision: "new", ticketId: null, best: null, candidates: [], explanation: ["Agent decided this is a new issue after review."] }, settings, nowMs, "user");

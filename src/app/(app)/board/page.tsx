@@ -238,7 +238,7 @@ export default function BoardPage() {
           </EmptyState>
         </div>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div data-tour="board-columns" className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-4">
           {STATUSES.map((col) => {
             const items = filtered.filter((t) => t.status === col);
             const Icon = COLUMN_ICON[col];

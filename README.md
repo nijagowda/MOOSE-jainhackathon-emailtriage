@@ -28,9 +28,10 @@ npm run eval:file -- qa.json   # any external labelled JSON set (see "External Q
 
 1. Import the repo in Vercel (framework: Next.js; no build settings to change).
 2. In **Settings → Environment Variables** add `GEMINI_API_KEY` and `GROQ_API_KEY` (optional: `GROQ_MODEL=openai/gpt-oss-120b`). Never commit `.env.local`.
-3. Deploy, open the site, click **Open the dashboard** and load the sample inbox.
+3. Deploy, open the site, click **Try the demo workspace** and load the sample inbox.
+4. Check `/api/health`: it lists each AI provider and `"storage": "temporary"` on Vercel.
 
-**Limitation:** on Vercel the SQLite database lives in `/tmp`, which is temporary. Data can disappear when the server instance is recycled, and two instances don't share data. That's fine for a quick demo. For judging, the most reliable option is running it locally (`npm run dev`) or on a host with a persistent disk.
+**Limitation:** on Vercel the SQLite database lives in `/tmp`, which is temporary. Data can disappear when the server instance is recycled, and two instances don't share data. The app says so on the login and sign-up pages, and if a session is lost it explains why instead of failing silently. That's fine for a shared demo link. For judging, the most reliable option is running it locally (`npm run dev`) or on a host with a persistent disk (set `DATABASE_PATH` and `AUTH_DATABASE_PATH` there).
 
 ## Pipeline
 

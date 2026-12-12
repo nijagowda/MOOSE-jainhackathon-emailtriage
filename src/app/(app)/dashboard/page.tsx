@@ -155,7 +155,7 @@ function Hero({ tickets, nowMs, stats, onOpen }: { tickets: TicketLite[]; nowMs:
   const rate = stats?.automationRate ?? null;
 
   return (
-    <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b3b22] via-[#125a32] to-[#1b7a44] p-5 text-white shadow-sm md:p-7">
+    <section data-tour="dash-hero" className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b3b22] via-[#125a32] to-[#1b7a44] p-5 text-white shadow-sm md:p-7">
       <div aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-white/5" />
       <div aria-hidden className="pointer-events-none absolute -bottom-28 right-40 h-56 w-56 rounded-full bg-white/5" />
       <div className="relative flex flex-col gap-6 md:flex-row md:items-center">

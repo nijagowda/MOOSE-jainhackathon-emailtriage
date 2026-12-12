@@ -147,6 +147,16 @@ export function findThreadMatch(db: Exec, inc: IncomingEmail, nowMs: number, cfg
   const incText = `${inc.subject}\n${stripQuoted(inc.body)}`;
   const incLex = lexicalVector(incText);
   const openSameCustomer = ticketRows.filter((t) => t.customerId === inc.customerId && t.status !== "resolved");
+  // When the customer has no open ticket, their most recently resolved one (inside the reopen window) is where a
+  // follow-up belongs: "Still no response!!" after autopilot closed the refund must reopen it, not start a new ticket.
+  const lastResolved =
+    openSameCustomer.length === 0
+      ? ticketRows
+          .filter((t) => t.customerId === inc.customerId && t.status === "resolved" && t.resolvedAt && t.resolvedAt.getTime() >= reopenSince.getTime())
+          .sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime())[0]
+      : undefined;
+  /** The customer's one live conversation: their only open ticket, or (with none open) their last recently resolved one. */
+  const isOnlyLive = (t: TicketRow) => (t.status !== "resolved" ? openSameCustomer.length === 1 : lastResolved?.id === t.id);
 
   // ---- Stage C + D: score each candidate ----------------------------------------------------
   const scored: CandidateScore[] = ticketRows.map((t: TicketRow) => {
@@ -196,18 +206,18 @@ export function findThreadMatch(db: Exec, inc: IncomingEmail, nowMs: number, cfg
       reasons.push("Email is a reply to a message already in this ticket (In-Reply-To/References).");
     }
     if (ids.matched && sender) total = Math.max(total, 0.85);
-    if (inc.isContentlessFollowUp && sender && t.status !== "resolved" && openSameCustomer.length === 1) {
+    if (inc.isContentlessFollowUp && sender && isOnlyLive(t)) {
       total = Math.max(total, 0.85);
-      reasons.push("Short follow-up and this is the customer's only open ticket.");
+      reasons.push(t.status === "resolved" ? "Short follow-up and this is the customer's recently closed ticket (no other open ticket)." : "Short follow-up and this is the customer's only open ticket.");
     } else if (inc.isFollowUp && (subject ?? 0) >= 0.5) {
       total = Math.min(1, total + 0.1);
       reasons.push("Follow-up language with a matching subject.");
     }
     // Same customer, only one open ticket, and the content is strongly about the same thing: a continuation
     // written under a new subject ("Same result on a fresh basket"). Weaker similarity still goes to review.
-    if (!headerMatch && !ids.matched && sender && t.status !== "resolved" && openSameCustomer.length === 1 && (semantic ?? 0) >= 0.7) {
+    if (!headerMatch && !ids.matched && sender && isOnlyLive(t) && (semantic ?? 0) >= 0.7) {
       total = Math.max(total, 0.75);
-      reasons.push("Strongly similar content and this is the customer's only open ticket.");
+      reasons.push(t.status === "resolved" ? "Strongly similar content to the customer's recently closed ticket (no other open ticket)." : "Strongly similar content and this is the customer's only open ticket.");
     }
     const specific = (c: string) => c === "bug_report" || c === "refund_request";
     if (!headerMatch && !ids.matched && !inc.isFollowUp && specific(inc.category) && specific(t.category) && inc.category !== t.category) {
@@ -235,7 +245,21 @@ export function findThreadMatch(db: Exec, inc: IncomingEmail, nowMs: number, cfg
     explanation.push(`TKT-${b.ticketId} excluded: ${b.blockers.map((x) => x.replace(/_/g, " ")).join(", ")}.`);
   }
 
-  const best = valid[0] ?? null;
+  // A reply (In-Reply-To/References) to a message in a ticket, sent from another address, is never merged
+  // automatically: it could be anyone. It is usually the same person writing from a second account, so a human
+  // confirms instead of the email silently starting a second ticket. A shared order id alone is not enough:
+  // a stranger quoting someone else's order keeps its own ticket and the refund check flags it.
+  const otherAddress = blocked.find((b) => b.blockers.length === 1 && b.blockers[0] === "different_customer" && b.headerMatch);
+  const bestValid = valid[0] ?? null;
+  if (otherAddress && (!bestValid || bestValid.total < cfg.reviewThreshold)) {
+    explanation.unshift(
+      `Possibly the same conversation as TKT-${otherAddress.ticketId}, sent from a different address (it replies to a message in that ticket) → human review.`,
+      ...otherAddress.reasons,
+    );
+    return { decision: "review", ticketId: otherAddress.ticketId, best: otherAddress, candidates: scored, explanation };
+  }
+
+  const best = bestValid;
   if (!best) {
     explanation.unshift("All candidate tickets were blocked by safety rules → new ticket.");
     return { decision: "new", ticketId: null, best: null, candidates: scored, explanation };
