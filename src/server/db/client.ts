@@ -5,14 +5,15 @@ import fs from "node:fs";
 import path from "node:path";
 import * as schema from "./schema";
 import { seedDefaults } from "./seed-defaults";
+import { DEMO_COMPANY_ID, currentCompanyId } from "../tenant";
 
 export type DB = BetterSQLite3Database<typeof schema> & { $client: Database.Database };
 
-type Holder = { db: DB | null; path: string | null };
-const g = globalThis as unknown as { __triageDb?: Holder };
-g.__triageDb ??= { db: null, path: null };
+type Holder = { dbs: Map<string, { db: DB; path: string }> };
+const g = globalThis as unknown as { __resolveiqDbs?: Holder };
+g.__resolveiqDbs ??= { dbs: new Map() };
 
-function resolvePath() {
+function defaultPath() {
   if (process.env.DATABASE_PATH) return process.env.DATABASE_PATH;
   // Serverless hosts (Vercel) only allow writes under /tmp. Data there is temporary: it is lost when the
   // instance is recycled, and separate instances do not share it. Fine for a demo, not for production.
@@ -20,11 +21,22 @@ function resolvePath() {
   return path.join(process.cwd(), "data", "triage.db");
 }
 
-/** Lazily opens the SQLite database, runs migrations and seeds defaults. Survives Next.js hot reloads. */
+/** The demo workspace (and code outside a request) uses the default file; each company gets its own. */
+function resolvePath(companyId: string | null) {
+  const base = defaultPath();
+  if (!companyId || companyId === DEMO_COMPANY_ID) return base;
+  if (base === ":memory:") return ":memory:";
+  return path.join(path.dirname(base), "tenants", `${companyId}.db`);
+}
+
+/** Opens (once) the database of the current company, runs migrations and seeds defaults. */
 export function getDb(): DB {
-  const holder = g.__triageDb!;
-  const file = resolvePath();
-  if (holder.db && holder.path === file) return holder.db;
+  const companyId = currentCompanyId();
+  const key = companyId && companyId !== DEMO_COMPANY_ID ? companyId : "_default";
+  const file = resolvePath(companyId);
+  const cached = g.__resolveiqDbs!.dbs.get(key);
+  if (cached && cached.path === file) return cached.db;
+  if (cached) cached.db.$client.close();
 
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
   const sqlite = new Database(file);
@@ -37,15 +49,12 @@ export function getDb(): DB {
   // Emails left mid-processing by a crash/restart go back to the queue so nothing is lost.
   sqlite.prepare("UPDATE emails SET status = 'pending' WHERE status = 'processing'").run();
 
-  holder.db = db;
-  holder.path = file;
+  g.__resolveiqDbs!.dbs.set(key, { db, path: file });
   return db;
 }
 
-/** For tests: drop the cached connection so the next getDb() opens a fresh database. */
+/** For tests: drop every cached connection so the next getDb() opens a fresh database. */
 export function closeDb() {
-  const holder = g.__triageDb!;
-  holder.db?.$client.close();
-  holder.db = null;
-  holder.path = null;
+  for (const { db } of g.__resolveiqDbs!.dbs.values()) db.$client.close();
+  g.__resolveiqDbs!.dbs.clear();
 }

@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { bindTenant } from "@/server/tenant";
 import { handle, ok } from "@/server/http";
 import { kickProcessing, pipelineProgress, retryFailed } from "@/server/services/pipeline";
 
@@ -11,6 +12,6 @@ export const GET = handle(() => ok(pipelineProgress()));
 /** Re-queues all failed emails and (re)starts processing of anything pending. */
 export const POST = handle(() => {
   const requeued = retryFailed();
-  after(() => kickProcessing()); // keeps serverless functions alive until processing finishes
+  after(bindTenant(kickProcessing)); // keeps serverless functions alive until processing finishes; same company
   return ok({ requeued, progress: pipelineProgress() });
 });

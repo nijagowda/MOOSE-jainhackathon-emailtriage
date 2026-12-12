@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { bindTenant } from "@/server/tenant";
 import { z } from "zod";
 import { handle, ok, readJson } from "@/server/http";
 import { ingestEmails, parseRawEmail } from "@/server/services/ingest";
@@ -21,6 +22,6 @@ export const POST = handle(async (req: Request) => {
   const body = PasteBody.parse(await readJson(req));
   const record = "raw" in body ? parseRawEmail(body.raw) : body.email;
   const summary = ingestEmails([record], "paste");
-  if (summary.accepted) after(() => kickProcessing()); // keeps serverless functions alive until processing finishes
+  if (summary.accepted) after(bindTenant(kickProcessing)); // keeps serverless functions alive until processing finishes; same company
   return ok(summary, summary.accepted ? 201 : 200);
 });

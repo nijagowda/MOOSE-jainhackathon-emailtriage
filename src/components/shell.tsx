@@ -3,24 +3,32 @@
 import Link from "next/link";
 import { Logo } from "./logo";
 import { usePathname } from "next/navigation";
-import { Clock, Compass, Inbox, KanbanSquare, LayoutDashboard, RotateCcw, Search, Settings, Sparkles } from "lucide-react";
+import { useState } from "react";
+import { Building2, Clock, Compass, Inbox, KanbanSquare, LayoutDashboard, LogOut, RotateCcw, Search, Settings, Sparkles } from "lucide-react";
 import { useServerClock } from "@/lib/api";
 import { OpsProvider, useOps } from "@/lib/ops";
 import { cn, fmtDuration } from "@/lib/format";
 import { CommandPalette } from "./command";
 import { DemoGuide } from "./demo-guide";
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export interface ShellAccount {
+  companyName: string;
+  userName: string;
+  email: string;
+  isDemo: boolean;
+}
+
+export function AppShell({ children, account }: { children: React.ReactNode; account: ShellAccount }) {
   return (
     <OpsProvider>
-      <Shell>{children}</Shell>
+      <Shell account={account}>{children}</Shell>
       <CommandPalette />
       <DemoGuide />
     </OpsProvider>
   );
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ children, account }: { children: React.ReactNode; account: ShellAccount }) {
   const path = usePathname();
   const { metrics, setPaletteOpen, advanceClock, resetClock, guideOpen, setGuideOpen } = useOps();
   const nowMs = useServerClock(metrics?.serverNow);
@@ -83,6 +91,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
         <div className="space-y-2 border-t border-zinc-100 p-3 text-[11px]">
+          <AccountBox account={account} />
           <button
             onClick={() => setGuideOpen(!guideOpen)}
             className={cn("flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 font-medium", guideOpen ? "bg-green-50 text-green-800" : "text-zinc-600 hover:bg-zinc-50")}
@@ -125,6 +134,34 @@ function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </header>
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-5 py-6">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+function AccountBox({ account }: { account: ShellAccount }) {
+  const [busy, setBusy] = useState(false);
+  async function signOut() {
+    setBusy(true);
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+    window.location.assign("/login");
+  }
+  return (
+    <div className="rounded-md bg-[#F3F4F6] px-2 py-1.5">
+      <div className="flex items-center gap-1.5">
+        <Building2 className="h-3.5 w-3.5 shrink-0 text-green-800" aria-hidden />
+        <span className="truncate text-[12px] font-semibold text-zinc-900" title={account.companyName}>
+          {account.companyName}
+        </span>
+        {account.isDemo && <span className="ml-auto shrink-0 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800">DEMO</span>}
+      </div>
+      <div className="mt-0.5 flex items-center justify-between gap-2">
+        <span className="truncate text-zinc-500" title={account.email}>
+          {account.userName}
+        </span>
+        <button onClick={() => void signOut()} disabled={busy} className="inline-flex shrink-0 items-center gap-1 font-medium text-zinc-600 hover:text-zinc-900 disabled:opacity-50">
+          <LogOut className="h-3 w-3" /> {account.isDemo ? "Exit demo" : "Sign out"}
+        </button>
       </div>
     </div>
   );

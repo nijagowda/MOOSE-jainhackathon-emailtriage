@@ -86,6 +86,14 @@ The first run was hit by Gemini 503 overload, so it also measured the fallback c
 
 \* After the first v1 run, two general fixes were made (an ambiguity-rule bug and the follow-up phrases "checking in / circling back"), so v1 is no longer clean. v2 was written afterwards. One later threading change (new subject + no follow-up wording → new conversation) was tuned on the dev set only.
 
+## Accounts and workspaces
+
+- **Create a company account** at `/register` (company name, your name, work email, password). Each company gets its **own workspace**: a separate SQLite file under `data/tenants/`, so one company can never see another's emails or tickets.
+- **Log in** at `/login`. **Try the demo workspace** opens a shared demo company with no sign-up (it uses `data/triage.db`).
+- Passwords are hashed with scrypt and a per-user salt. Sessions are random tokens in an httpOnly cookie, and only a hash of each token is stored (`data/auth.db`). Logins are rate-limited, and every API route requires a session.
+- `data/` is git-ignored: it holds password hashes and customer data.
+- On Vercel these databases live in `/tmp` and can reset (see "Deploying to Vercel").
+
 ## Using the app
 
 - **⌘K / Ctrl+K** anywhere: jump to any ticket, customer or page, or run demo actions.

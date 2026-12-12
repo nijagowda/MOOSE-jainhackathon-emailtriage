@@ -18,19 +18,32 @@ import { detectIncident } from "./incidents";
 import { logActivity } from "./activity";
 import { toBuffer } from "./similarity";
 import { URGENCY_RANK, amountInUsd } from "./rules";
+import { currentCompanyId } from "../tenant";
 
 /** In-memory progress for the UI. The durable state is the emails.status column. */
 type Progress = { running: boolean; total: number; done: number; failed: number; startedAt: number | null; lastRunMs: number | null; lastError: string | null };
-const g = globalThis as unknown as { __pipeline?: { progress: Progress; promise: Promise<void> | null } };
-g.__pipeline ??= { progress: { running: false, total: 0, done: 0, failed: 0, startedAt: null, lastRunMs: null, lastError: null }, promise: null };
+type PipelineState = { progress: Progress; promise: Promise<void> | null };
+const g = globalThis as unknown as { __pipelines?: Map<string, PipelineState> };
+g.__pipelines ??= new Map();
+
+/** One queue per company: processing for one workspace never blocks or reports on another. */
+function pipelineState(): PipelineState {
+  const key = currentCompanyId() ?? "_default";
+  let st = g.__pipelines!.get(key);
+  if (!st) {
+    st = { progress: { running: false, total: 0, done: 0, failed: 0, startedAt: null, lastRunMs: null, lastError: null }, promise: null };
+    g.__pipelines!.set(key, st);
+  }
+  return st;
+}
 
 export function pipelineProgress(): Progress {
-  return { ...g.__pipeline!.progress };
+  return { ...pipelineState().progress };
 }
 
 /** Starts processing pending emails if not already running. Returns the running promise. */
 export function kickProcessing(): Promise<void> {
-  const state = g.__pipeline!;
+  const state = pipelineState();
   if (state.promise) return state.promise;
   state.promise = processAllPending()
     .catch((e) => {
@@ -46,7 +59,7 @@ export function kickProcessing(): Promise<void> {
 
 async function processAllPending() {
   const db = getDb();
-  const p = g.__pipeline!.progress;
+  const p = pipelineState().progress;
   const started = performance.now();
   Object.assign(p, { running: true, done: 0, failed: 0, startedAt: Date.now(), lastError: null });
   for (;;) {

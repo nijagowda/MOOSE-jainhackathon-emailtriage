@@ -14,6 +14,7 @@ import {
   Gauge,
 } from "lucide-react";
 import { Logo } from "@/components/logo";
+import { DemoButton } from "@/components/auth/forms";
 
 /*
  * Landing page. Palette: white #FFFFFF surfaces, forest green #166534 primary/brand/resolved,
@@ -96,9 +97,14 @@ export default function LandingPage() {
               Safety
             </a>
           </nav>
-          <Link href="/dashboard" className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#166534] px-4 text-sm font-medium text-white hover:bg-[#14532d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534]/40 focus-visible:ring-offset-2">
-            Open the dashboard
-          </Link>
+          <div className="flex items-center gap-2">
+            <Link href="/login" className="inline-flex h-9 items-center rounded-md px-3 text-sm font-medium text-[#111827] hover:bg-[#F3F4F6]">
+              Log in
+            </Link>
+            <Link href="/register" className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#166534] px-4 text-sm font-medium text-white hover:bg-[#14532d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534]/40 focus-visible:ring-offset-2">
+              Create account
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -114,12 +120,12 @@ export default function LandingPage() {
               ResolveIQ reads your support inbox, turns each email into a prioritised ticket, merges follow-ups into the right conversation, and escalates anything about to miss its SLA.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Link href="/dashboard" className="inline-flex h-11 items-center gap-2 rounded-md bg-[#166534] px-5 text-[15px] font-medium text-white hover:bg-[#14532d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534]/40 focus-visible:ring-offset-2">
-                Try it with the sample inbox <ArrowRight className="h-4 w-4" />
+              <div className="w-auto">
+                <DemoButton primary label="Try the live demo" className="h-11 px-5 text-[15px]" />
+              </div>
+              <Link href="/register" className="inline-flex h-11 items-center gap-2 rounded-md border border-gray-200 px-5 text-[15px] font-medium text-[#111827] hover:bg-[#F3F4F6]">
+                Create a company account <ArrowRight className="h-4 w-4" />
               </Link>
-              <a href="#how" className="inline-flex h-11 items-center rounded-md border border-gray-200 px-5 text-[15px] font-medium text-[#111827] hover:bg-[#F3F4F6]">
-                See how it works
-              </a>
             </div>
           </div>
           <BoardPreview />
@@ -186,10 +192,13 @@ export default function LandingPage() {
         <section className="py-20">
           <div className="mx-auto max-w-3xl px-5 text-center">
             <h2 className="text-3xl font-semibold tracking-tight">See your inbox sorted.</h2>
-            <p className="mt-3 text-gray-600">Load the sample inbox and watch follow-ups merge, duplicates disappear and SLA breaches escalate.</p>
-            <Link href="/dashboard" className="mt-7 inline-flex h-11 items-center gap-2 rounded-md bg-[#166534] px-6 text-[15px] font-medium text-white hover:bg-[#14532d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534]/40 focus-visible:ring-offset-2">
-              Open the dashboard <ArrowRight className="h-4 w-4" />
-            </Link>
+            <p className="mt-3 text-gray-600">Open the demo workspace and watch follow-ups merge, duplicates disappear and SLA breaches escalate. Or create an account for your own team.</p>
+            <div className="mx-auto mt-7 flex max-w-md flex-col gap-3 sm:flex-row">
+              <DemoButton primary label="Try the live demo" className="h-11 text-[15px]" />
+              <Link href="/register" className="inline-flex h-11 w-full items-center justify-center rounded-md border border-gray-200 px-5 text-[15px] font-medium text-[#111827] hover:bg-[#F3F4F6]">
+                Create a company account
+              </Link>
+            </div>
           </div>
         </section>
       </main>

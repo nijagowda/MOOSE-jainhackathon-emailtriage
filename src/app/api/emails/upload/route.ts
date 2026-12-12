@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { bindTenant } from "@/server/tenant";
 import { z } from "zod";
 import { fail, handle, ok, readJson } from "@/server/http";
 import { ingestEmails, parseCsv, parseJsonUpload } from "@/server/services/ingest";
@@ -21,6 +22,6 @@ export const POST = handle(async (req: Request) => {
   if (parsed.records.length === 0) return fail(parsed.errors[0] ?? "No emails found in file", 400, parsed.errors);
   if (parsed.records.length > 2000) return fail("Too many rows (max 2000 per upload)", 400);
   const summary = ingestEmails(parsed.records, isCsv ? "csv" : "json");
-  if (summary.accepted) after(() => kickProcessing()); // keeps serverless functions alive until processing finishes
+  if (summary.accepted) after(bindTenant(kickProcessing)); // keeps serverless functions alive until processing finishes; same company
   return ok({ ...summary, parseErrors: parsed.errors });
 });

@@ -27,6 +27,10 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown 
     throw new ApiError(`Server returned ${res.status}`, res.status);
   }
   if (!payload.ok) {
+    // Session expired or logged out in another tab: go to the login page instead of showing errors.
+    if (res.status === 401 && !url.startsWith("/api/auth/") && typeof window !== "undefined") {
+      window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);
+    }
     const detail = Array.isArray(payload.details) ? ` — ${payload.details.slice(0, 3).join("; ")}` : "";
     throw new ApiError(`${payload.error ?? "Request failed"}${detail}`, res.status, payload.details);
   }
