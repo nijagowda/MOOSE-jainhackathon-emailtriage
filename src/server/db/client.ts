@@ -13,7 +13,11 @@ const g = globalThis as unknown as { __triageDb?: Holder };
 g.__triageDb ??= { db: null, path: null };
 
 function resolvePath() {
-  return process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "triage.db");
+  if (process.env.DATABASE_PATH) return process.env.DATABASE_PATH;
+  // Serverless hosts (Vercel) only allow writes under /tmp. Data there is temporary: it is lost when the
+  // instance is recycled, and separate instances do not share it. Fine for a demo, not for production.
+  if (process.env.VERCEL) return "/tmp/resolveiq.db";
+  return path.join(process.cwd(), "data", "triage.db");
 }
 
 /** Lazily opens the SQLite database, runs migrations and seeds defaults. Survives Next.js hot reloads. */

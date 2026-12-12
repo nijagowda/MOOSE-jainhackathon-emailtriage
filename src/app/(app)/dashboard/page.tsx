@@ -3,14 +3,12 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Activity, AlertTriangle, ChevronRight, Compass, Inbox, Radar, Upload } from "lucide-react";
-import { Card, CardHeader, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
-import { PriorityBadge } from "@/components/badges";
-import { SlaCountdown } from "@/components/sla";
+import { ArrowRight, CheckCircle2, ChevronRight, Compass, Inbox, KanbanSquare, Radar, Sparkles, Upload } from "lucide-react";
+import { Card, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { TicketDrawer } from "@/components/ticket-drawer";
 import { useApi, useServerClock } from "@/lib/api";
 import { useOps } from "@/lib/ops";
-import { CATEGORY_LABEL, cn, fmtDateTime, fmtRelative, liveSlaState, type Category, type Urgency } from "@/lib/format";
+import { CATEGORY_LABEL, cn, fmtDateTime, fmtDuration, fmtRelative, liveSlaState, type Category, type Urgency } from "@/lib/format";
 
 interface TicketLite {
   id: number;
@@ -19,6 +17,9 @@ interface TicketLite {
   priority: Urgency;
   priorityRank: number;
   status: string;
+  category: Category;
+  followUpCount: number;
+  incidentId: number | null;
   customerName: string | null;
   customerEmail: string;
   createdAt: number;
@@ -38,17 +39,6 @@ interface Metrics {
   recentActivity: Array<{ id: number; ticketId: number | null; ticketLabel: string | null; title: string | null; type: string; actor: string; message: string; createdAt: number }>;
   incidents: Array<{ id: number; title: string; severity: Urgency; affectedCustomers: number; firstReportedAt: number; suggestedInvestigation: string; tickets: Array<{ id: number; label: string }> }>;
   progress: { running: boolean; total: number; done: number };
-}
-
-function Kpi({ label, value, hint, tone, href }: { label: string; value: React.ReactNode; hint?: React.ReactNode; tone?: "red" | "amber" | "green"; href?: string }) {
-  const body = (
-    <div className={cn("h-full rounded-lg border bg-white px-4 py-3", tone === "red" ? "border-red-200" : tone === "amber" ? "border-amber-200" : "border-zinc-200", href && "hover:border-zinc-300")}>
-      <div className="text-xs font-medium text-zinc-500">{label}</div>
-      <div className={cn("mt-1 text-2xl font-semibold tracking-tight tabular", tone === "red" ? "text-red-700" : tone === "green" ? "text-green-800" : "text-zinc-900")}>{value}</div>
-      {hint && <div className="mt-0.5 text-[11px] text-zinc-500">{hint}</div>}
-    </div>
-  );
-  return href ? <Link href={href}>{body}</Link> : body;
 }
 
 function HBar({ data, color, unit }: { data: Array<{ name: string; value: number }>; color: string; unit: string }) {
@@ -97,7 +87,7 @@ export default function DashboardPage() {
     <div>
       <PageHeader
         title="Dashboard"
-        description="Live figures computed from the database. Nothing here is static."
+        description="Your support inbox at a glance: what needs you now, and what ResolveIQ already handled."
         actions={
           m?.progress.running ? (
             <div className="w-48">
@@ -146,76 +136,51 @@ export default function DashboardPage() {
         </Card>
       ) : (
         m && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
-              <Kpi label="Emails processed" value={t.emailsProcessed} hint={`${t.pending ?? 0} pending · ${t.failed ?? 0} failed`} href="/inbox" />
-              <Kpi label="Open tickets" value={t.openTickets} hint={`${t.needsReview ?? 0} emails need review`} href="/board" />
-              <Kpi label="Critical open" value={t.criticalOpen} tone={(t.criticalOpen ?? 0) > 0 ? "red" : undefined} hint="effective priority" href="/board" />
-              <Kpi label="Resolved" value={t.resolved} tone="green" />
-              <Kpi label="Duplicates prevented" value={t.duplicatesPrevented} hint="exact duplicates suppressed" />
-              <Kpi label="Follow-ups merged" value={t.followUpsMerged} hint="into existing tickets" />
-              <Kpi label="SLA breaches" value={t.slaBreaches} tone={(t.slaBreaches ?? 0) > 0 ? "red" : undefined} hint={`${t.atRisk ?? 0} at risk now`} />
-              <Kpi label="SLA compliance" value={t.slaCompliance == null ? "—" : `${t.slaCompliance}%`} hint={t.slaEvaluated ? `of ${t.slaEvaluated} decided tickets` : "no tickets decided yet"} />
-            </div>
+          <div className="space-y-5">
+            <TodaySummary tickets={tk.data?.tickets ?? []} nowMs={nowMs} critical={t.criticalOpen ?? 0} onOpen={setOpenId} />
+            <Pipeline t={t} />
+            <DoNext tickets={tk.data?.tickets ?? []} nowMs={nowMs} onOpen={setOpenId} />
 
-            <NeedsAttention tickets={tk.data?.tickets ?? []} nowMs={nowMs} onOpen={setOpenId} />
+            {m.incidents.map((i) => (
+              <Link key={i.id} href={`/tickets/${i.tickets[0]?.id ?? ""}`} className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50/40 px-4 py-3 hover:border-red-300">
+                <Radar className="mt-0.5 h-5 w-5 shrink-0 text-red-700" aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[14px] font-semibold text-zinc-900">
+                    Possible outage: {i.affectedCustomers} different customers report the same problem
+                  </span>
+                  <span className="mt-0.5 block text-[13px] text-zinc-600">
+                    “{i.title.replace(/^Possible incident:\s*/i, "")}”. Each customer keeps their own ticket; they are linked so one fix can answer everyone. First reported {fmtRelative(i.firstReportedAt, m.serverNow)}.
+                  </span>
+                </span>
+                <span className="shrink-0 self-center text-[13px] font-medium text-red-700">View →</span>
+              </Link>
+            ))}
 
-            {m.incidents.length > 0 && (
-              <Card className="border-red-200">
-                <CardHeader title={<span className="flex items-center gap-1.5 text-red-800"><Radar className="h-4 w-4" /> Emerging incidents</span>} subtitle="Several different customers reporting the same problem. Tickets stay separate and are linked." />
-                <div className="divide-y divide-zinc-100">
-                  {m.incidents.map((i) => (
-                    <div key={i.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-[13px] font-medium">
-                          <span className="font-mono text-xs text-zinc-500">INC-{i.id}</span>
-                          {i.title}
-                        </div>
-                        <div className="mt-1 text-xs text-zinc-500">
-                          {i.affectedCustomers} customers affected · first reported {fmtDateTime(i.firstReportedAt)} · {i.suggestedInvestigation}
-                        </div>
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {i.tickets.map((tk) => (
-                            <Link key={tk.id} href={`/tickets/${tk.id}`} className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700 hover:bg-zinc-200">
-                              {tk.label}
-                            </Link>
-                          ))}
-                        </div>
-                      </div>
-                      <PriorityBadge value={i.severity} />
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            )}
-
-            <div className="grid gap-4 lg:grid-cols-3">
-              <Card>
-                <CardHeader title="Emails by category" subtitle="All analysed emails" />
-                <div className="px-3 py-2">
+            <Collapsible title="Insights" hint="Charts for managers: what kinds of emails arrive, how urgent the open work is, and where tickets sit on the board.">
+              <div className="grid gap-4 p-4 lg:grid-cols-3">
+                <ChartBlock title="What customers write about" subtitle="All analysed emails, by category">
                   <HBar unit="emails" color="#374151" data={(Object.keys(CATEGORY_LABEL) as Category[]).map((c) => ({ name: CATEGORY_LABEL[c], value: m.categoryDistribution[c] ?? 0 }))} />
-                </div>
-              </Card>
-              <Card>
-                <CardHeader title="Open tickets by priority" subtitle="Effective priority after escalation" />
-                <div className="px-3 py-2">
+                </ChartBlock>
+                <ChartBlock title="How urgent the open work is" subtitle="Open tickets, by current priority">
                   <HBar unit="tickets" color="#374151" data={(["critical", "high", "medium", "low"] as Urgency[]).map((u) => ({ name: u[0].toUpperCase() + u.slice(1), value: m.priorityDistribution[u] ?? 0 }))} />
-                </div>
-              </Card>
-              <Card>
-                <CardHeader title="Workflow" subtitle="Tickets per board column" />
-                <div className="px-3 py-2">
+                </ChartBlock>
+                <ChartBlock title="Where tickets are on the board" subtitle="Tickets in each column">
                   <HBar unit="tickets" color="#374151" data={[["new", "New"], ["draft_ready", "Draft Ready"], ["ticket_created", "Ticket Created"], ["resolved", "Resolved"]].map(([k, n]) => ({ name: n, value: m.statusDistribution[k] ?? 0 }))} />
-                </div>
-                <div className="border-t border-zinc-100 px-4 py-2 text-[11px] text-zinc-500">
-                  Analysis source: {Object.entries(m.ai.byProvider).filter(([, n]) => n > 0).map(([p, n]) => `${p} ${n}`).join(" · ") || "—"}
-                  {m.ai.avgLatencyMs != null && ` · avg AI latency ${m.ai.avgLatencyMs} ms/email`}
-                </div>
-              </Card>
-            </div>
+                </ChartBlock>
+              </div>
+              <div className="flex flex-wrap gap-x-6 gap-y-1 border-t border-zinc-100 px-4 py-3 text-[12px] text-zinc-600">
+                <span>
+                  <b className="font-semibold text-zinc-900">SLA kept:</b> {t.slaCompliance == null ? "no tickets closed yet" : `${t.slaCompliance}% of ${t.slaEvaluated} tickets were answered on time`}
+                </span>
+                <span>
+                  <b className="font-semibold text-zinc-900">Read by:</b>{" "}
+                  {Object.entries(m.ai.byProvider).filter(([, n]) => n > 0).map(([p, n]) => `${p} ${n}`).join(" · ") || "—"}
+                  {m.ai.avgLatencyMs != null && ` · about ${m.ai.avgLatencyMs} ms per email`}
+                </span>
+              </div>
+            </Collapsible>
 
-            <Card>
-              <CardHeader title={<span className="flex items-center gap-1.5"><Activity className="h-4 w-4" /> Recent activity</span>} />
+            <Collapsible title="Recent activity" hint="Everything ResolveIQ and your team did, newest first: merges, escalations, status changes.">
               {m.recentActivity.length === 0 ? (
                 <EmptyState title="No activity yet" />
               ) : (
@@ -223,21 +188,20 @@ export default function DashboardPage() {
                   {m.recentActivity.map((a) => (
                     <li key={a.id} className="flex items-start gap-3 px-4 py-2 text-[13px]">
                       <span className="w-16 shrink-0 pt-0.5 text-[11px] text-zinc-400 tabular">{fmtRelative(a.createdAt, m.serverNow)}</span>
-                      <span className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", a.type === "escalated" ? "bg-red-500" : a.type === "merged" ? "bg-green-700" : a.type === "resolved" ? "bg-green-600" : "bg-zinc-300")} />
+                      <span className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", a.type === "escalated" ? "bg-red-600" : a.type === "merged" || a.type === "resolved" ? "bg-green-700" : "bg-zinc-300")} />
                       <div className="min-w-0">
                         {a.ticketLabel && (
                           <Link href={`/tickets/${a.ticketId}`} className="mr-1.5 font-mono text-xs text-green-800 hover:underline">
                             {a.ticketLabel}
                           </Link>
                         )}
-                        <span className="text-zinc-700">{a.message}</span>
+                        <span className="text-zinc-700">{humanize(a.message)}</span>
                       </div>
-                      {a.type === "escalated" && <AlertTriangle className="ml-auto h-3.5 w-3.5 shrink-0 text-red-500" />}
                     </li>
                   ))}
                 </ul>
               )}
-            </Card>
+            </Collapsible>
           </div>
         )
       )}
@@ -253,50 +217,172 @@ export default function DashboardPage() {
   );
 }
 
-/** The queue an agent should work next: breached first, then at risk, then critical — soonest deadline first. */
-function NeedsAttention({ tickets, nowMs, onOpen }: { tickets: TicketLite[]; nowMs: number; onOpen: (id: number) => void }) {
+/** Breached first, then due soon, then critical; soonest deadline first. */
+function workQueue(tickets: TicketLite[], nowMs: number) {
   const rank = (t: TicketLite) => {
     const s = liveSlaState(t, nowMs);
     return s === "breached" ? 0 : s === "at_risk" ? 1 : t.priority === "critical" ? 2 : 9;
   };
-  const queue = tickets
-    .filter((t) => t.status !== "resolved" && rank(t) < 9)
-    .sort((a, b) => rank(a) - rank(b) || a.slaDeadline - b.slaDeadline)
-    .slice(0, 6);
+  return tickets.filter((t) => t.status !== "resolved" && rank(t) < 9).sort((a, b) => rank(a) - rank(b) || a.slaDeadline - b.slaDeadline);
+}
+
+/** Replace machine timestamps in activity messages with readable dates. */
+function humanize(msg: string) {
+  return msg
+    .replace(/\s*\(deadline \d{4}-\d\d-\d\dT[\d:.]+Z\)/g, "")
+    .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (iso) => fmtDateTime(Date.parse(iso)));
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** One sentence that says how things stand, and one button that says where to start. */
+function TodaySummary({ tickets, nowMs, critical, onOpen }: { tickets: TicketLite[]; nowMs: number; critical: number; onOpen: (id: number) => void }) {
+  const open = tickets.filter((t) => t.status !== "resolved");
+  const overdue = open.filter((t) => liveSlaState(t, nowMs) === "breached").length;
+  const dueSoon = open.filter((t) => liveSlaState(t, nowMs) === "at_risk").length;
+  const first = workQueue(tickets, nowMs)[0];
+  const headline =
+    overdue > 0
+      ? `${plural(overdue, "ticket has", "tickets have")} missed the reply deadline.`
+      : dueSoon > 0
+        ? `Nothing is overdue, but ${plural(dueSoon, "ticket is", "tickets are")} close to the deadline.`
+        : open.length > 0
+          ? "You're on track. Every open ticket is within its deadline."
+          : "All caught up. There are no open tickets.";
+  return (
+    <section className="rounded-xl border border-zinc-200 bg-white p-5 md:p-6">
+      <h2 className="text-xl font-semibold tracking-tight text-zinc-900 md:text-2xl">{headline}</h2>
+      <p className="mt-1.5 text-[14px] text-zinc-600">
+        {open.length > 0 ? (
+          <>
+            {plural(open.length, "customer conversation is", "customer conversations are")} waiting for a reply
+            {critical > 0 && <>, and {plural(critical, "is", "are")} marked critical</>}
+            {dueSoon > 0 && overdue > 0 && <>; {dueSoon} more will be overdue soon</>}. ResolveIQ has already put them in order for you.
+          </>
+        ) : (
+          "New emails will appear here as soon as they arrive."
+        )}
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {first && (
+          <button onClick={() => onOpen(first.id)} className="inline-flex h-10 items-center gap-2 rounded-md bg-green-800 px-4 text-[14px] font-medium text-white hover:bg-green-900">
+            Start with the most urgent ticket <ArrowRight className="h-4 w-4" />
+          </button>
+        )}
+        <Link href="/board" className="inline-flex h-10 items-center rounded-md border border-zinc-200 px-4 text-[14px] font-medium text-zinc-800 hover:bg-zinc-50">
+          See all tickets on the board
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+/** The product explained as its own pipeline: each step has a number and a plain sentence. */
+function Pipeline({ t }: { t: Record<string, number | null> }) {
+  const auto = (t.duplicatesPrevented ?? 0) + (t.followUpsMerged ?? 0);
+  const steps = [
+    { icon: Inbox, n: t.emailsProcessed ?? 0, label: "Emails read", body: "Every incoming email is read, sorted by type and given an urgency.", href: "/inbox", cta: "Open inbox" },
+    { icon: Sparkles, n: auto, label: "Handled automatically", body: `${t.followUpsMerged ?? 0} follow-ups joined their original ticket and ${t.duplicatesPrevented ?? 0} duplicates were ignored, so nobody answers twice.`, href: null, cta: null },
+    { icon: KanbanSquare, n: t.openTickets ?? 0, label: "Waiting for you", body: "One ticket per customer problem, each with a reply deadline.", href: "/board", cta: "Open board" },
+    { icon: CheckCircle2, n: t.resolved ?? 0, label: "Resolved", body: "Closed tickets. If the customer writes again, the ticket reopens.", href: "/board", cta: null },
+  ];
+  return (
+    <section aria-labelledby="flow-title">
+      <h2 id="flow-title" className="mb-2 text-[13px] font-semibold text-zinc-900">
+        How ResolveIQ handled your inbox
+      </h2>
+      <ol className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {steps.map((s, i) => (
+          <li key={s.label} className="relative rounded-lg bg-[#F3F4F6] p-4">
+            <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-600">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-[11px] font-semibold text-green-800">{i + 1}</span>
+              <s.icon className="h-4 w-4 text-green-800" aria-hidden />
+              {s.label}
+            </div>
+            <div className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900 tabular">{s.n}</div>
+            <p className="mt-1 text-[12px] leading-relaxed text-zinc-600">{s.body}</p>
+            {s.href && s.cta && (
+              <Link href={s.href} className="mt-2 inline-block text-[12px] font-medium text-green-800 hover:underline">
+                {s.cta} →
+              </Link>
+            )}
+            {i < steps.length - 1 && <ChevronRight className="absolute -right-2.5 top-1/2 z-10 hidden h-4 w-4 -translate-y-1/2 text-zinc-400 lg:block" aria-hidden />}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** The next five tickets to work, each with the reason it is on the list. */
+function DoNext({ tickets, nowMs, onOpen }: { tickets: TicketLite[]; nowMs: number; onOpen: (id: number) => void }) {
+  const queue = workQueue(tickets, nowMs);
   if (tickets.length === 0) return null;
   return (
-    <Card>
-      <CardHeader
-        title={<span className="flex items-center gap-1.5"><AlertTriangle className="h-4 w-4 text-red-600" /> Needs attention now</span>}
-        subtitle="Breached first, then at risk, then critical — soonest deadline first. Click to triage."
-        action={
-          <Link href="/board" className="text-xs font-medium text-green-800 hover:underline">
-            Open board
+    <section className="rounded-lg border border-zinc-200 bg-white">
+      <div className="flex items-end justify-between gap-3 border-b border-zinc-100 px-4 py-3">
+        <div>
+          <h2 className="text-[15px] font-semibold text-zinc-900">Do these next</h2>
+          <p className="mt-0.5 text-[12px] text-zinc-500">Overdue first, then the ones due soonest. Click a ticket to read it and reply.</p>
+        </div>
+        {queue.length > 5 && (
+          <Link href="/board" className="shrink-0 text-[12px] font-medium text-green-800 hover:underline">
+            All {queue.length} →
           </Link>
-        }
-      />
+        )}
+      </div>
       {queue.length === 0 ? (
         <EmptyState title="Nothing urgent. Every open ticket is on track." />
       ) : (
         <ul className="divide-y divide-zinc-100">
-          {queue.map((t) => (
-            <li key={t.id}>
-              <button onClick={() => onOpen(t.id)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-zinc-50">
-                <span className="w-20 shrink-0 font-mono text-xs text-zinc-500">{t.label}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-zinc-900">{t.title}</span>
-                  <span className="block truncate text-[11px] text-zinc-500">{t.customerName ?? t.customerEmail}</span>
-                </span>
-                <PriorityBadge value={t.priority} />
-                <span className="w-32 shrink-0 text-right">
-                  <SlaCountdown t={t} nowMs={nowMs} />
-                </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300" />
-              </button>
-            </li>
-          ))}
+          {queue.slice(0, 5).map((t) => {
+            const s = liveSlaState(t, nowMs);
+            const left = t.slaDeadline - nowMs;
+            return (
+              <li key={t.id}>
+                <button onClick={() => onOpen(t.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-zinc-50">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-medium text-zinc-900">{t.title}</span>
+                    <span className="mt-0.5 block truncate text-[12px] text-zinc-500">
+                      {t.customerName ?? t.customerEmail} · {CATEGORY_LABEL[t.category] ?? t.category}
+                      {t.priority === "critical" && " · Critical"}
+                      {t.followUpCount > 0 && ` · ${plural(t.followUpCount, "follow-up")}`}
+                      {t.incidentId != null && " · Part of a possible outage"}
+                    </span>
+                  </span>
+                  <span className={cn("shrink-0 text-right text-[12px] font-medium tabular", s === "breached" ? "text-red-700" : s === "at_risk" ? "text-amber-700" : "text-zinc-600")}>
+                    {s === "breached" ? `Overdue by ${fmtDuration(-left)}` : `Reply due in ${fmtDuration(left)}`}
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300" aria-hidden />
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
-    </Card>
+    </section>
+  );
+}
+
+function Collapsible({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
+  return (
+    <details className="group rounded-lg border border-zinc-200 bg-white">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 transition-transform group-open:rotate-90" aria-hidden />
+        <span className="text-[14px] font-semibold text-zinc-900">{title}</span>
+        <span className="hidden truncate text-[12px] text-zinc-500 sm:inline">· {hint}</span>
+      </summary>
+      <div className="border-t border-zinc-100">{children}</div>
+    </details>
+  );
+}
+
+function ChartBlock({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <h3 className="text-[13px] font-semibold text-zinc-900">{title}</h3>
+      <p className="text-[12px] text-zinc-500">{subtitle}</p>
+      <div className="mt-2">{children}</div>
+    </div>
   );
 }

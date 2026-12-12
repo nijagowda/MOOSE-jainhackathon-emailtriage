@@ -1,16 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ChevronRight, KanbanSquare, MessagesSquare, Radar } from "lucide-react";
+import { ChevronRight, KanbanSquare, SlidersHorizontal } from "lucide-react";
 import { Button, EmptyState, ErrorBanner, Input, PageHeader, Select, Skeleton } from "@/components/ui";
-import { CategoryBadge, PriorityBadge, SentimentTag } from "@/components/badges";
-import { SlaCountdown } from "@/components/sla";
+import { PriorityBadge } from "@/components/badges";
 import { TicketDrawer } from "@/components/ticket-drawer";
 import { notifyDataChanged } from "@/lib/ops";
 import { api, useApi, useServerClock } from "@/lib/api";
-import { CATEGORY_LABEL, DEPARTMENT_LABEL, STATUSES, STATUS_LABEL, cn, liveSlaState, type Category, type Status, type Urgency } from "@/lib/format";
+import { CATEGORY_LABEL, DEPARTMENT_LABEL, STATUSES, STATUS_LABEL, cn, fmtDuration, liveSlaState, type Category, type Status, type Urgency } from "@/lib/format";
 
 interface TicketCard {
   id: number;
@@ -34,12 +33,23 @@ interface TicketCard {
   resolvedAt: number | null;
 }
 
+/** What each column means, and what to do with a card in it. */
 const COLUMN_HINT: Record<Status, string> = {
-  new: "Triaged, awaiting a reply",
-  draft_ready: "Reply drafted, needs review",
-  ticket_created: "Being worked on",
-  resolved: "Closed",
+  new: "Just arrived and sorted. Read it and draft a reply.",
+  draft_ready: "A reply is drafted. Check it, then send or escalate.",
+  ticket_created: "Being fixed by a team (engineering, billing…).",
+  resolved: "Done. Reopens if the customer writes again.",
 };
+
+const TIPS_KEY = "resolveiq.board.tips.hidden";
+function subscribeTips(cb: () => void) {
+  window.addEventListener(TIPS_KEY, cb);
+  window.addEventListener("storage", cb);
+  return () => {
+    window.removeEventListener(TIPS_KEY, cb);
+    window.removeEventListener("storage", cb);
+  };
+}
 
 export default function BoardPage() {
   const { data, error, loading, reload, setData } = useApi<{ serverNow: number; tickets: TicketCard[] }>("/api/tickets", 10_000);
@@ -54,6 +64,8 @@ export default function BoardPage() {
   const [overCol, setOverCol] = useState<Status | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
   const [quick, setQuick] = useState<"" | "breached" | "at_risk" | "incident" | "followups">("");
+  const [moreFilters, setMoreFilters] = useState(false);
+  const tipsHidden = useSyncExternalStore(subscribeTips, () => window.localStorage.getItem(TIPS_KEY) === "1", () => false);
 
   // nowMs only matters for the SLA quick filters: re-filter every 30 s then, never every second.
   const slaBucket = quick === "breached" || quick === "at_risk" ? Math.floor(nowMs / 30_000) : 0;
@@ -101,97 +113,152 @@ export default function BoardPage() {
   const atRisk = tickets.filter((t) => t.status !== "resolved" && liveSlaState(t, nowMs) === "at_risk").length;
   const incidents = tickets.filter((t) => t.incidentId != null).length;
   const withFollowUps = tickets.filter((t) => t.followUpCount > 0).length;
-  const chips = [
-    { key: "breached" as const, label: "SLA breached", n: breached, tone: "border-red-200 text-red-700 data-[on=true]:bg-red-600 data-[on=true]:border-red-600 data-[on=true]:text-white" },
-    { key: "at_risk" as const, label: "At risk", n: atRisk, tone: "border-amber-200 text-amber-800 data-[on=true]:bg-amber-500 data-[on=true]:border-amber-500 data-[on=true]:text-white" },
-    { key: "incident" as const, label: "In an incident", n: incidents, tone: "border-zinc-200 text-zinc-700 data-[on=true]:bg-zinc-900 data-[on=true]:border-zinc-900 data-[on=true]:text-white" },
-    { key: "followups" as const, label: "Has follow-ups", n: withFollowUps, tone: "border-zinc-200 text-zinc-700 data-[on=true]:bg-zinc-900 data-[on=true]:border-zinc-900 data-[on=true]:text-white" },
+  const views = [
+    { key: "" as const, label: "Everything", n: tickets.length, title: "Show every ticket" },
+    { key: "breached" as const, label: "Overdue", n: breached, title: "The reply deadline has passed" },
+    { key: "at_risk" as const, label: "Due soon", n: atRisk, title: "Less than a quarter of the reply time is left" },
+    { key: "followups" as const, label: "Customer wrote again", n: withFollowUps, title: "The customer sent more emails; they were added to the same ticket" },
+    { key: "incident" as const, label: "Possible outage", n: incidents, title: "Several customers report the same problem" },
   ];
+  const extraFilters = [cat, sent, prio, dept].filter(Boolean).length + (sort !== "priority" ? 1 : 0);
   const filtersActive = !!(q || cat || sent || prio || dept || quick);
+  const showMore = moreFilters || extraFilters > 0;
 
   return (
     <div>
       <PageHeader
         title="Action Board"
-        description="Click a card for a quick view. Drag between columns or use the arrow to move it. Every move is saved and logged."
+        description="Every customer problem is one card. Cards move left to right as you work on them, from New to Resolved."
       />
       {error && <ErrorBanner message={error} onRetry={reload} />}
 
-      {tickets.length > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          {chips.map((c) => (
-            <button
-              key={c.key}
-              data-on={quick === c.key}
-              onClick={() => setQuick(quick === c.key ? "" : c.key)}
-              disabled={c.n === 0 && quick !== c.key}
-              className={cn("inline-flex h-7 items-center gap-1.5 rounded-full border bg-white px-2.5 text-[12px] font-medium disabled:opacity-40", c.tone)}
-            >
-              {c.label} <span className="tabular opacity-80">{c.n}</span>
-            </button>
-          ))}
-          {filtersActive && (
-            <button
-              onClick={() => {
-                setQ("");
-                setCat("");
-                setSent("");
-                setPrio("");
-                setDept("");
-                setQuick("");
-              }}
-              className="ml-1 text-[12px] font-medium text-green-800 hover:underline"
-            >
-              Clear filters
-            </button>
-          )}
-          {filtersActive && <span className="text-[12px] text-zinc-500">Showing {filtered.length} of {tickets.length}</span>}
+      {tickets.length > 0 && !tipsHidden && (
+        <div className="mb-4 flex flex-wrap items-start gap-x-8 gap-y-2 rounded-lg border border-green-200 bg-green-50/60 px-4 py-3 text-[13px] text-zinc-700">
+          <span className="flex items-center gap-2">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-green-800 text-[11px] font-semibold text-white">1</span> Click a card to read the emails and reply.
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-green-800 text-[11px] font-semibold text-white">2</span> Move it with the button on the card, or drag it.
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-green-800 text-[11px] font-semibold text-white">3</span>
+            <span>
+              <span className="mr-1 inline-block h-3 w-1 rounded-sm bg-red-600 align-middle" /> Red edge = overdue, <span className="mx-1 inline-block h-3 w-1 rounded-sm bg-amber-500 align-middle" /> amber = due soon.
+            </span>
+          </span>
+          <button
+            onClick={() => {
+              window.localStorage.setItem(TIPS_KEY, "1");
+              window.dispatchEvent(new Event(TIPS_KEY));
+            }}
+            className="ml-auto text-[12px] font-medium text-green-800 hover:underline"
+          >
+            Got it, hide tips
+          </button>
         </div>
       )}
 
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Input placeholder="Search tickets, customers…" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
-        <Select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Category">
-          <option value="">All categories</option>
-          {Object.entries(CATEGORY_LABEL)
-            .filter(([k]) => k !== "spam")
-            .map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-        </Select>
-        <Select value={prio} onChange={(e) => setPrio(e.target.value)} aria-label="Priority">
-          <option value="">All priorities</option>
-          {["critical", "high", "medium", "low"].map((u) => (
-            <option key={u} value={u}>
-              {u[0].toUpperCase() + u.slice(1)}
-            </option>
-          ))}
-        </Select>
-        <Select value={sent} onChange={(e) => setSent(e.target.value)} aria-label="Sentiment">
-          <option value="">All sentiment</option>
-          <option value="negative">Negative</option>
-          <option value="neutral">Neutral</option>
-          <option value="positive">Positive</option>
-        </Select>
-        <Select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department">
-          <option value="">All teams</option>
-          {Object.entries(DEPARTMENT_LABEL).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </Select>
-        <div className="ml-auto flex items-center gap-1.5 text-xs text-zinc-500">
-          Sort
-          <Select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort">
-            <option value="priority">Priority, then SLA</option>
-            <option value="sla">SLA deadline (soonest)</option>
-            <option value="recent">Last activity</option>
-          </Select>
+      {tickets.length > 0 && (
+        <div className="mb-3 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[12px] font-medium text-zinc-500">Show:</span>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick views">
+              {views.map((v) => (
+                <button
+                  key={v.key || "all"}
+                  title={v.title}
+                  aria-pressed={quick === v.key}
+                  onClick={() => setQuick(v.key)}
+                  disabled={v.n === 0 && quick !== v.key}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium disabled:opacity-40",
+                    quick === v.key ? "border-green-800 bg-green-800 text-white" : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300",
+                  )}
+                >
+                  {v.label}
+                  <span className={cn("tabular", quick === v.key ? "text-white/80" : v.key === "breached" && v.n > 0 ? "text-red-700" : "text-zinc-400")}>{v.n}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 xl:ml-auto">
+              <div className="w-56">
+                <Input placeholder="Search by customer, order or title…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search tickets" />
+              </div>
+              <button
+                onClick={() => setMoreFilters(!showMore)}
+                aria-expanded={showMore}
+                className={cn("inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-[12px] font-medium", showMore ? "border-zinc-300 bg-zinc-50 text-zinc-900" : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300")}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" /> More filters{extraFilters > 0 && <span className="rounded-full bg-green-800 px-1.5 text-[10px] text-white">{extraFilters}</span>}
+              </button>
+            </div>
+          </div>
+
+          {showMore && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-white p-2">
+              <Select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Type of request">
+                <option value="">Any type of request</option>
+                {Object.entries(CATEGORY_LABEL)
+                  .filter(([k]) => k !== "spam")
+                  .map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+              </Select>
+              <Select value={prio} onChange={(e) => setPrio(e.target.value)} aria-label="Priority">
+                <option value="">Any priority</option>
+                {["critical", "high", "medium", "low"].map((u) => (
+                  <option key={u} value={u}>
+                    {u[0].toUpperCase() + u.slice(1)}
+                  </option>
+                ))}
+              </Select>
+              <Select value={sent} onChange={(e) => setSent(e.target.value)} aria-label="Customer mood">
+                <option value="">Any customer mood</option>
+                <option value="negative">Upset</option>
+                <option value="neutral">Neutral</option>
+                <option value="positive">Happy</option>
+              </Select>
+              <Select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Team">
+                <option value="">Any team</option>
+                {Object.entries(DEPARTMENT_LABEL).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </Select>
+              <div className="flex items-center gap-1.5 text-[12px] text-zinc-500">
+                Order by
+                <Select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Order by">
+                  <option value="priority">Most urgent first</option>
+                  <option value="sla">Deadline, soonest first</option>
+                  <option value="recent">Latest activity first</option>
+                </Select>
+              </div>
+            </div>
+          )}
+
+          {filtersActive && (
+            <div className="text-[12px] text-zinc-500">
+              Showing {filtered.length} of {tickets.length} tickets.{" "}
+              <button
+                onClick={() => {
+                  setQ("");
+                  setCat("");
+                  setSent("");
+                  setPrio("");
+                  setDept("");
+                  setQuick("");
+                }}
+                className="font-medium text-green-800 hover:underline"
+              >
+                Show everything
+              </button>
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
       {loading && !data ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
@@ -235,11 +302,11 @@ export default function BoardPage() {
                     <h2 className="text-[13px] font-semibold text-zinc-800">
                       {STATUS_LABEL[col]} <span className="ml-1 font-normal text-zinc-400 tabular">{items.length}</span>
                     </h2>
-                    <p className="text-[11px] text-zinc-500">{COLUMN_HINT[col]}</p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-zinc-500">{COLUMN_HINT[col]}</p>
                   </div>
                 </header>
                 <div className="thin-scroll flex-1 space-y-2 overflow-y-auto px-2 pb-2" style={{ maxHeight: "72vh" }}>
-                  {items.length === 0 && <div className="rounded-md border border-dashed border-zinc-300 px-3 py-6 text-center text-[11px] text-zinc-400">Drop tickets here</div>}
+                  {items.length === 0 && <div className="rounded-md border border-dashed border-zinc-300 px-3 py-6 text-center text-[11px] text-zinc-400">{filtersActive ? "No matching tickets here" : "No tickets here yet. Move one here when it gets to this stage."}</div>}
                   {items.map((t) => (
                     <TicketCardView key={t.id} t={t} nowMs={nowMs} dragging={dragId === t.id} onDragStart={() => setDragId(t.id)} onDragEnd={() => setDragId(null)} onMove={move} onOpen={() => setOpenId(t.id)} />
                   ))}
@@ -254,9 +321,26 @@ export default function BoardPage() {
   );
 }
 
+/** Plain words for the reply deadline. */
+function deadlineText(t: TicketCard, nowMs: number) {
+  const state = liveSlaState(t, nowMs);
+  if (state === "met") return { text: "Answered on time", cls: "text-green-800" };
+  if (state === "missed") return { text: "Answered late", cls: "text-zinc-500" };
+  const left = t.slaDeadline - nowMs;
+  if (state === "breached") return { text: `Overdue by ${fmtDuration(-left)}`, cls: "text-red-700" };
+  if (state === "at_risk") return { text: `Reply due in ${fmtDuration(left)}`, cls: "text-amber-700" };
+  return { text: `Reply due in ${fmtDuration(left)}`, cls: "text-zinc-500" };
+}
+
 function TicketCardView({ t, nowMs, dragging, onDragStart, onDragEnd, onMove, onOpen }: { t: TicketCard; nowMs: number; dragging: boolean; onDragStart: () => void; onDragEnd: () => void; onMove: (id: number, to: Status) => void; onOpen: () => void }) {
   const next = STATUSES[STATUSES.indexOf(t.status) + 1] as Status | undefined;
   const state = liveSlaState(t, nowMs);
+  const due = deadlineText(t, nowMs);
+  const notes = [
+    t.followUpCount > 0 && `Wrote ${t.followUpCount === 1 ? "again" : `${t.followUpCount} more times`}`,
+    t.sentiment === "negative" && "Upset",
+    t.incidentId != null && "Possible outage",
+  ].filter(Boolean) as string[];
   return (
     <article
       draggable
@@ -266,37 +350,32 @@ function TicketCardView({ t, nowMs, dragging, onDragStart, onDragEnd, onMove, on
       }}
       onDragEnd={onDragEnd}
       className={cn(
-        "group cursor-grab rounded-md border bg-white p-2.5 shadow-[0_1px_0_rgba(0,0,0,0.03)] active:cursor-grabbing",
+        "group cursor-grab rounded-md border bg-white shadow-[0_1px_0_rgba(0,0,0,0.03)] active:cursor-grabbing",
         dragging && "opacity-40",
-        t.status !== "resolved" && state === "breached" ? "border-l-[3px] border-red-300 border-l-red-500" : t.status !== "resolved" && state === "at_risk" ? "border-l-[3px] border-amber-300 border-l-amber-500" : "border-zinc-200",
+        t.status !== "resolved" && state === "breached" ? "border-zinc-200 border-l-[3px] border-l-red-600" : t.status !== "resolved" && state === "at_risk" ? "border-zinc-200 border-l-[3px] border-l-amber-500" : "border-zinc-200",
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] text-zinc-500">{t.label}</span>
-        <PriorityBadge value={t.priority} />
-      </div>
-      <button onClick={onOpen} className="mt-1 block w-full text-left text-[13px] font-medium leading-snug text-zinc-900 hover:underline" draggable={false}>
-        {t.title}
+      <button onClick={onOpen} className="block w-full px-3 pb-2 pt-2.5 text-left" draggable={false} aria-label={`Open ${t.label}: ${t.title}`}>
+        <span className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+          <span className="truncate">{CATEGORY_LABEL[t.category] ?? t.category}</span>
+          {(t.priority === "critical" || t.priority === "high") && t.status !== "resolved" ? <PriorityBadge value={t.priority} /> : <span className="font-mono">{t.label}</span>}
+        </span>
+        <span className="mt-1 block text-[13px] font-medium leading-snug text-zinc-900 group-hover:underline">{t.title}</span>
+        <span className="mt-0.5 block truncate text-[12px] text-zinc-500">{t.customerName ?? t.customerEmail}</span>
+        {notes.length > 0 && (
+          <span className="mt-1.5 flex flex-wrap gap-1">
+            {notes.map((n) => (
+              <span key={n} className={cn("rounded px-1.5 py-0.5 text-[11px]", n === "Possible outage" ? "bg-red-50 text-red-700" : "bg-[#F3F4F6] text-zinc-700")}>
+                {n}
+              </span>
+            ))}
+          </span>
+        )}
       </button>
-      <div className="mt-1 truncate text-xs text-zinc-500">{t.customerName ?? t.customerEmail}</div>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <CategoryBadge value={t.category} />
-        {t.followUpCount > 0 && (
-          <span className="inline-flex items-center gap-0.5 text-[11px] text-zinc-600" title="Follow-up emails merged into this ticket">
-            <MessagesSquare className="h-3 w-3" /> {t.followUpCount}
-          </span>
-        )}
-        {t.incidentId && (
-          <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-red-700" title="Linked to a cross-customer incident">
-            <Radar className="h-3 w-3" /> INC-{t.incidentId}
-          </span>
-        )}
-        <SentimentTag value={t.sentiment} />
-      </div>
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <SlaCountdown t={t} nowMs={nowMs} />
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-t border-zinc-100 px-3 py-1.5">
+        <span className={cn("whitespace-nowrap text-[11px] font-medium tabular", due.cls)}>{due.text}</span>
         {next && (
-          <Button size="sm" variant="ghost" className="h-6 px-1.5 text-[11px] opacity-70 group-hover:opacity-100" onClick={() => onMove(t.id, next)} title={`Move to ${STATUS_LABEL[next]}`}>
+          <Button size="sm" variant="ghost" className="-mr-1.5 ml-auto h-6 whitespace-nowrap px-1.5 text-[11px] text-green-800" onClick={() => onMove(t.id, next)} title={`Move this ticket to ${STATUS_LABEL[next]}`}>
             {STATUS_LABEL[next]} <ChevronRight className="h-3 w-3" />
           </Button>
         )}

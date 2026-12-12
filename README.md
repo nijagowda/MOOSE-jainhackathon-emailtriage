@@ -24,6 +24,14 @@ npm run eval             # held-out v1 (see note below)
 npm run eval:file -- qa.json   # any external labelled JSON set (see "External QA set")
 ```
 
+## Deploying to Vercel
+
+1. Import the repo in Vercel (framework: Next.js; no build settings to change).
+2. In **Settings → Environment Variables** add `GEMINI_API_KEY` and `GROQ_API_KEY` (optional: `GROQ_MODEL=openai/gpt-oss-120b`). Never commit `.env.local`.
+3. Deploy, open the site, click **Open the dashboard** and load the sample inbox.
+
+**Limitation:** on Vercel the SQLite database lives in `/tmp`, which is temporary. Data can disappear when the server instance is recycled, and two instances don't share data. That's fine for a quick demo. For judging, the most reliable option is running it locally (`npm run dev`) or on a host with a persistent disk.
+
 ## Pipeline
 
 ```

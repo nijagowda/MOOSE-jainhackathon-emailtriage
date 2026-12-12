@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { z } from "zod";
 import { handle, ok, readJson } from "@/server/http";
 import { ingestEmails, parseRawEmail } from "@/server/services/ingest";
@@ -5,6 +6,8 @@ import { kickProcessing, pipelineProgress } from "@/server/services/pipeline";
 import { listEmails } from "@/server/services/queries";
 
 export const dynamic = "force-dynamic";
+// AI analysis of a batch keeps running after the response; allow up to 5 minutes.
+export const maxDuration = 300;
 
 export const GET = handle(() => ok({ ...listEmails(), progress: pipelineProgress() }));
 
@@ -18,6 +21,6 @@ export const POST = handle(async (req: Request) => {
   const body = PasteBody.parse(await readJson(req));
   const record = "raw" in body ? parseRawEmail(body.raw) : body.email;
   const summary = ingestEmails([record], "paste");
-  if (summary.accepted) void kickProcessing();
+  if (summary.accepted) after(() => kickProcessing()); // keeps serverless functions alive until processing finishes
   return ok(summary, summary.accepted ? 201 : 200);
 });

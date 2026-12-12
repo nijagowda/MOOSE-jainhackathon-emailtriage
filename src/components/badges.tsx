@@ -80,5 +80,5 @@ export function Tag({ children, tone = "zinc" }: { children: React.ReactNode; to
     amber: "bg-amber-50 text-amber-800",
     green: "bg-green-50 text-green-800",
   };
-  return <span className={cn(base, "font-mono font-normal", tones[tone])}>{children}</span>;
+  return <span className={cn(base, tone === "blue" ? "font-mono font-normal" : "font-normal", tones[tone])}>{children}</span>;
 }
