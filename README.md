@@ -1,187 +1,62 @@
-# ResolveIQ — Smart Email Triage & Action Board
+<p align="center">
+  <img src="public/brand/ResolveIQ-logo-transparent.png" width="360" alt="ResolveIQ">
+</p>
 
-Turns unstructured inbound customer email into prioritised, de-duplicated, SLA-tracked tickets on a Kanban action board.
+# ResolveIQ · AI email triage for customer support
 
-**Stack:** Next.js 16 (App Router) · TypeScript · Tailwind · SQLite + Drizzle · Zod · Recharts · Papa Parse · Vitest.
-**AI:** Gemini (primary) → Groq (backup) → deterministic rules engine (final fallback, clearly labelled). No paid services required.
+ResolveIQ turns a crowded support inbox into a prioritised ticket board. It connects follow-ups to the right complaint, flags approaching deadlines and groups reports of the same outage while keeping each customer's conversation separate.
 
-## Run it
+**[Try the live demo](https://resolveiq-psi.vercel.app)** · [Run locally](#run-locally) · [How it works](docs/ARCHITECTURE.md) · [Connect an AI agent](docs/MCP.md) · [Deploy](docs/DEVELOPMENT.md#deploy-to-vercel)
 
-```bash
-npm install
-cp .env.example .env.local      # add GEMINI_API_KEY (free, aistudio.google.com) and optionally GROQ_API_KEY
-npm run dev                      # http://localhost:3000 (landing page; the app is at /dashboard)
+> **Demo privacy** — The public demo workspace is shared. Use fictional data only. Replies go to a simulated outbox, and refunds affect simulated orders. Use a private local workspace for experiments that change settings or clear data.
+
+## Try it in two minutes
+
+Open the [demo login](https://resolveiq-psi.vercel.app/login) and choose the demo workspace. If the inbox is empty, use **Inbox → Load sample inbox**. For a repeatable walkthrough, start with an empty local workspace.
+
+| Find this example | What to look for |
+| --- | --- |
+| Search for `ORD-58213` | Open the double-charge ticket. A follow-up titled “Still waiting for my money!!” belongs to the same conversation even though its subject changed. |
+| Compare `ORD-70001` and `ORD-70002` | Two refund requests have the same subject and sender. Different order numbers keep them separate. |
+| Open **Operations** | Look for reports of a checkout failure. The team can investigate one incident while each customer keeps their own ticket. |
+| Open **Mission Control** | Inspect the reason behind an automated decision and see which items are waiting for a person. |
+
+## Run locally
+
+Use Node.js 24 and npm. The default setup needs no cloud database or AI key.
+
+```sh
+git clone https://github.com/nijagowda/resolveiq.git
+cd resolveiq
+npm ci
+npm run dev
 ```
 
-The SQLite database is created at `data/triage.db` and migrated automatically. Without any API key the app runs fully on the rules engine (the sidebar shows "Rules-only mode").
-Check current free-tier model names in AI Studio and set them in `.env.local` (`GEMINI_CLASSIFY_MODEL`, `GEMINI_REASONING_MODEL`, `GEMINI_EMBED_MODEL`). **Settings → Test connection** verifies them live.
+Open [localhost:3000](http://localhost:3000). ResolveIQ initialises SQLite automatically. To try your own synthetic inbox, upload [the 56-email showcase](test-data/showcase-upload.json) as JSON. Its dates are fixed. [Regenerate the examples](docs/DEVELOPMENT.md#evaluation) for a live deadline demo.
 
-```bash
-npm test                 # 41 unit + integration tests
-npm run eval -- --v2     # clean held-out evaluation (writes eval-results/*.json)
-npm run eval -- --dev    # development set
-npm run eval             # held-out v1 (see note below)
-npm run eval:file -- qa.json   # any external labelled JSON set (see "External QA set")
-```
+## What happens to a support email?
 
-## Deploying to Vercel
+1. **Ingest and deduplicate.** Paste an email, upload CSV or JSON, or use the sample inbox. Message IDs and content hashes catch repeat deliveries.
+2. **Classify and prioritise.** Separate bugs, refunds, inquiries and spam. Extract identifiers and amounts. Evaluate business impact separately from customer sentiment.
+3. **Match the conversation.** Compare the sender, identifiers, subject and message content. Send close calls to a human reviewer.
+4. **Track resolution.** Follow tickets on the Kanban board, see why priority changed and escalate approaching SLA breaches.
+5. **Choose how much to automate.** Set Autopilot to Off, Suggest or Auto. Connect an external assistant through 13 Model Context Protocol (MCP) tools.
 
-1. Import the repo in Vercel (framework: Next.js; no build settings to change).
-2. In **Settings → Environment Variables** add `GEMINI_API_KEY` and `GROQ_API_KEY` (optional: `GROQ_MODEL=openai/gpt-oss-120b`). Never commit `.env.local`.
-3. Deploy, open the site, click **Try the demo workspace** and load the sample inbox.
-4. Check `/api/health`: it lists each AI provider and `"storage": "temporary"` on Vercel.
+## Choose a setup
 
-**Limitation:** on Vercel the SQLite database lives in `/tmp`, which is temporary. Data can disappear when the server instance is recycled, and two instances don't share data. The app says so on the login and sign-up pages, and if a session is lost it explains why instead of failing silently. That's fine for a shared demo link. For judging, the most reliable option is running it locally (`npm run dev`) or on a host with a persistent disk (set `DATABASE_PATH` and `AUTH_DATABASE_PATH` there).
+| Goal | Configuration |
+| --- | --- |
+| Explore offline after installation | Built-in TypeScript rules and local SQLite. Set `AI_DISABLED=1` to force rules-only processing. |
+| Try AI-assisted triage | Add Gemini or Groq keys to `.env.local`. When both are configured, Gemini is tried first, followed by Groq and then rules. |
+| Host a small shared demo | Deploy on Vercel with Turso for persistent workspace and session snapshots. |
+| Inspect the queue from an AI assistant | Start with a read-only MCP key scoped to a single company and team. |
 
-## Pipeline
+## Project guide
 
-```
-ingest (paste / CSV / JSON / sample) → Zod validation → normalise → exact-duplicate check (Message-ID + SHA-256, DB UNIQUE)
-→ store as "pending" (never lost) → batched LLM classification (Zod-validated) + regex extraction + rules cross-check
-→ embeddings (Gemini, or lexical fallback) → candidate retrieval → hybrid thread score + safety blockers
-→ merge / human review / new ticket → urgency reassessment → SLA deadline → activity log → board
-```
+- [Architecture and decision rules](docs/ARCHITECTURE.md) — threading, escalation, incident detection and safety checks.
+- [Development and deployment](docs/DEVELOPMENT.md) — configuration, tests, evaluation, Turso and troubleshooting.
+- [MCP integration](docs/MCP.md) — client setup, permissions and all 13 tools.
+- [Historical evaluation results](docs/EVALUATION.md) — small synthetic benchmarks and their limitations.
+- [Contributing](CONTRIBUTING.md) — report a reproducible issue or propose a change.
 
-| Concern | Where | Key rule |
-|---|---|---|
-| AI providers | `src/server/ai/*` | Batches of 6, timeout + 1 retry, Gemini→Groq chain, every answer Zod-validated; failures recorded, never invented |
-| Hybrid analysis | `services/hybrid.ts` | Rules set the urgency floor; LLM may raise at most +1 level; injection or "spam" verdicts against clear rule evidence are overridden |
-| Extraction | `services/extract.ts` | Regex first; LLM ids accepted only if they appear verbatim; missing → `null` |
-| Threading | `services/threading.ts` | Weights 25/30/15/30 (sender/ids/subject/semantic), missing signals renormalised; blockers: different customer, conflicting order/txn/account id |
-| SLA | `services/sla.ts` | Shortest matching policy wins; deadlines stored as absolute timestamps; follow-ups never extend; escalation idempotent via unique `idempotency_key` |
-| Incidents | `services/incidents.ts` | ≥3 different customers, similar bug, within 120 min → linked to one incident (tickets never merged) |
-| Replies | `services/replies.ts` | Thread-grounded draft; forbidden-claim checker (refund approvals, dates, shipping); template fallback; never sent |
-
-**Design decisions:** spam creates no ticket; a reply to a ticket resolved ≤7 days ago reopens it (original deadline kept); demo mode moves an app-wide clock offset (stored in DB), never the deadlines; any board move is allowed and logged.
-
-## Measured results
-
-Generated by `npm run eval` (12 Dec 2026). Reports are written to `eval-results/<dataset>-<provider>.json`. With AI: `npm run eval:ai -- --v2`; set `AI_DISABLED=1` for rules-only.
-
-**Held-out v2** (23 emails, written blind, never tuned on):
-
-| Metric | Gemini 3.5 Flash-Lite (primary) | Groq gpt-oss-120b (backup) | Rules only (fallback) |
-|---|---|---|---|
-| Classification accuracy / macro-F1 | 95.2–100% / 0.96–1.00 | 100% / 1.00 | 90.5% / 0.927 (was 76.2% before the QA-set fixes) |
-| Urgency exact / within one level | 81–90.5% / 95–100% | 81% / 100% | 66.7% / 95.2% (was 61.9% / 90.5%) |
-| Identifier / amount extraction | 100% / 100% | 80% / 100% | 100% / 100% |
-| Thread pairwise precision / recall | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 |
-| Duplicate detection | 100% | 100% | 100% |
-| Avg AI latency per batch | ~0.65 s | ~1.6 s | — |
-
-Ranges are repeated Gemini runs (LLM output varies slightly between runs). Groq's free tier allows 8,000 tokens/min: on back-to-back runs some emails fall back to rules, and the run is labelled `groq+rules`.
-
-**External QA set** (40 emails written by ChatGPT from an adversarial brief: changed-subject follow-ups, Hinglish, polite outages, account takeover, injection, phishing, reopen, third-party forward). Scored with `npm run eval:file -- <file.json>`, replayed as of the set's last email:
-
-| Metric | Before fixes (first run) | After fixes, Gemini |
-|---|---|---|
-| Classification | 84.6% | 100% |
-| Urgency exact / within one level | 48.7% / 76.9% | 64.1% / 100% |
-| Thread precision / recall | 1.00 / 0.77 | 1.00 / 1.00 |
-| Cross-customer incident (4 customers) | not detected | detected, 4/4 tickets linked |
-| Ambiguous "Hello?" → human review · spam → no ticket | 1/1 · 2/2 | 1/1 · 2/2 |
-
-The first run was hit by Gemini 503 overload, so it also measured the fallback chain. Fixes were general (Gemini model fallback, error-code incident signal, single-open-ticket continuation, outage/workaround/security wording, bare `#12345` order numbers), and held-out v2 rules-only classification rose from 76.2% to 90.5% as a side effect. **This QA set is no longer unseen**: generate a fresh one for a true held-out check.
-
-**Other sets:** held-out v1 (36 emails\*) Gemini 93.9–97% / rules 81.8%; dev (101, used for tuning) Gemini 97.9% / rules 98.9%.
-
-\* After the first v1 run, two general fixes were made (an ambiguity-rule bug and the follow-up phrases "checking in / circling back"), so v1 is no longer clean. v2 was written afterwards. One later threading change (new subject + no follow-up wording → new conversation) was tuned on the dev set only.
-
-## Autopilot
-
-After an email is triaged, **policy code** (not the AI) decides what happens next and either does it or stops and asks a person. Open **Mission Control** (`/mission`) to watch it.
-
-| Email | What autopilot does on its own | When it stops and asks a person |
-|---|---|---|
-| Spam | Filters it; no ticket, no SLA clock | Low confidence. Any email can be restored with "Not spam" |
-| Question | Answers from a matching help article (text copied from the article) and closes the ticket | No article matches, the email mentions an order/account, or it is long or high priority |
-| Refund | Looks up the order, checks owner, age and amount, issues the refund, confirms to the customer, closes the ticket | Above the limit ($100), older than 30 days, order belongs to someone else, order not found |
-| Refund with no order number | Asks for it; when the customer replies with it, the refund policy runs | |
-| Bug report | Acknowledges and routes to the right team | Critical bugs always also get a named person |
-| Same bug from 3+ customers | Sends each affected customer one outage update and hands the tickets to Operations. When Operations clicks **Mark fixed and notify everyone**, every customer is told and every ticket closed | |
-| Follow-up | Merges it. "Thanks, it works now" closes the ticket; a "where is my refund" gets the refund status | The customer is chasing or frustrated |
-| Silence | One reminder after 24h, then closes after another 48h (reopens if the customer writes) | |
-
-- **Safety:** the AI only reads and classifies. Autopilot acts alone only if its mode is *Auto*, the confidence is above the threshold (confidence is computed in code from the AI and the rules engine agreeing) and the email did not try to instruct the AI. Otherwise the same action is prepared and waits in **Needs you**.
-- **Every action has reasons and an Undo.** Undoing a refund reverses it in the order system and reopens the ticket.
-- **Autopilot dial** (Mission Control → Rules, or Settings): Off / Suggest / Auto for each kind of email, plus the confidence threshold, refund limit, refund window and reminder timing.
-- **Automation rate:** emails handled with no person involved ÷ emails handled. Measured on the 26-email live script with Gemini: 20 of 26 (77%) in one run, 19 of 26 (73%) in another; the figure varies a little between runs because the AI's classification does.
-- **What is simulated in this prototype:** sending (replies are stored in an outbox, shown as "Replies sent" on the ticket) and the order system (`orders` table; an unknown order number gets a generated order so the refund policy can be shown, switchable in the rules). `ingestEmails()` is the single entry point a real mailbox webhook would call.
-- **Live inbox:** Mission Control → **Start live inbox** delivers 26 scripted emails one at a time (`src/server/data/live-set.ts`). "Replay" clears the workspace first.
-- The evaluation scripts and the older tests switch autopilot off, so the triage measurements below are unaffected.
-
-## AI agents over MCP
-
-ResolveIQ is also an **MCP server**, so a team can let its own AI agent (Claude Code, Cursor, Claude Desktop or any
-MCP client) work the support queue. Design brief: [docs/MCP_MASTER_PROMPT.md](docs/MCP_MASTER_PROMPT.md).
-
-**Connect:**
-1. Go to Settings, then "Connect an AI agent". Create a key and choose its team (Support / Operations) and whether it can act or only read.
-2. Copy the command shown, for example:
-   `claude mcp add --transport http resolveiq http://localhost:3000/api/mcp --header "Authorization: Bearer riq_…"`
-3. Ask the agent: *"Use the clear_my_queue prompt from resolveiq"* or *"What's waiting for me in ResolveIQ?"*
-
-| Read tools (any key) | Act tools ("can act" keys only) |
-|---|---|
-| `get_overview`, `list_needs_you`, `list_tickets`, `get_ticket`, `lookup_order`, `search_help_articles`, `list_incidents` | `approve_action`, `decline_action`, `undo_action`, `send_reply`, `set_ticket_status`, `add_emails` |
-
-There is also a prompt, `clear_my_queue(max_refund)`.
-
-**Safety**
-- **Same rules as people.** Every tool calls the same service functions as the UI, so an agent cannot skip a check. A Support key is refused on tickets handed to Operations, and a decided item cannot be decided again.
-- **No AI approval for injection.** An agent can never approve an item whose email tried prompt injection. A person must decide it in Mission Control.
-- **Customer text is marked untrusted.** It is passed to the agent inside `<customer_email untrusted="true">` tags, and the server instructions tell the agent never to follow instructions found there.
-- **Keys.** They are random, shown once, stored only as SHA-256 hashes, tied to one company, revocable, and limited to 240 calls per minute.
-- **Audit.** Every action an agent takes is recorded with the key's name ("via Claude Code" in Mission Control, on the ticket page and in the activity log), and it can be undone.
-
-**Transport:** Streamable HTTP at `/api/mcp`, stateless, JSON responses. It works with `next dev`, `next start` and serverless.
-
-## Operations team
-
-- When **3 or more different customers report the same bug within 2 hours** (configurable in Settings), their tickets are grouped into one incident and **handed to the Operations team**. Each customer keeps their own ticket.
-- **Operations page** (`/operations`): each bug with the list of affected customers' tickets. Operations can open each ticket, **write one reply for all of them** (AI or template; `{{first_name}}` is filled in per customer and saved as a draft on every open ticket), resolve tickets one by one or **Mark fixed and notify everyone** (each customer is told and every ticket closed). The bug closes when its last ticket is resolved, and reopens if a customer writes again.
-- **Only Operations can reply to, move or resolve these tickets.** Support still sees them (marked "With Operations") but the controls are locked, and the API refuses with 403.
-- **Recent updates**: a short timeline (sent to Operations, another customer reported it, shared reply drafted, ticket resolved, bug resolved, reopened) on the Operations page and the Dashboard.
-- **Working as Support / Operations**: a switch in the sidebar. It's stored per login session, so people sharing the demo workspace don't switch each other.
-
-## Accounts and workspaces
-
-- **Create a company account** at `/register` (company name, your name, work email, password). Each company gets its **own workspace**: a separate SQLite file under `data/tenants/`, so one company can never see another's emails or tickets.
-- **Log in** at `/login`. **Try the demo workspace** opens a shared demo company with no sign-up (it uses `data/triage.db`).
-- Passwords are hashed with scrypt and a per-user salt. Sessions are random tokens in an httpOnly cookie, and only a hash of each token is stored (`data/auth.db`). Logins are rate-limited, and every API route requires a session.
-- `data/` is git-ignored: it holds password hashes and customer data.
-- On Vercel these databases live in `/tmp` and can reset (see "Deploying to Vercel").
-
-## Using the app
-
-- **⌘K / Ctrl+K** anywhere: jump to any ticket, customer or page, or run demo actions.
-- **Mission Control** is the home screen: automation rate, the Needs-you queue (J/K to move, A approve, D decline) and a live feed of what autopilot did.
-- **Sidebar:** live badges (decisions waiting, emails awaiting review, tickets past SLA) and demo-clock buttons (+1h, +3h, +1d, reset).
-- **Demo guide** (sidebar): a live checklist of the required demo moments, ticked from real data, with one-click links.
-- **Board:** click a card for a quick-view drawer (status, SLA, why this priority, latest emails); quick filters for breached / at-risk / incident / follow-ups.
-- **Dashboard:** "Needs attention now" queue, breached first, then at risk, then critical.
-- **Reply editor:** ⌘S saves, Copy puts the reply on the clipboard. Escalations raise a toast while the app is open.
-
-## Demo script (≈6 min)
-
-0. **Mission Control → Start live inbox**: 26 emails arrive one by one. Watch questions answered, two refunds approved, an outage spotted (4 customers, 502 on payment), a prompt-injection refund held back, and a stolen-order refund blocked. Approve the $640 refund with **A**; undo any action from the feed. Switch to **Operations** and click **Mark fixed and notify everyone**.
-
-1. **Inbox → Load sample inbox**: 104 emails (3 of them HTML), 6 exact duplicates suppressed, live progress bar.
-2. Open an email: category, reasoning tags, urgency explanation, extracted IDs.
-3. **Board**: TKT for *"Charged twice for order ORD-58213"* — 3 emails (reply, changed subject, "third email") merged; SLA preserved.
-4. Same customer's *"Changing delivery address"* is a separate ticket. John Patel's two "Refund request" emails (ORD-70001 vs ORD-70002) stay separate (conflicting-id blocker).
-5. *"URGENT: entire team cannot log in"* is at risk → **Settings → Demo clock +1h** → breach, escalated to critical, logged once.
-6. Ticket page → **Generate draft** → edit → Save (moves to Draft Ready) → Ticket Created → Resolved.
-7. **Dashboard** updates from the DB; **Emerging incident**: 5 customers with checkout 502 errors.
-8. Paste a fresh "Any update?" from an existing customer → it merges with an explanation.
-
-## Team split (parallel, minimal conflicts)
-
-| Owner | Files |
-|---|---|
-| AI / NLP | `src/server/ai/*`, `services/rules.ts`, `services/hybrid.ts`, `services/extract.ts` |
-| Backend / SLA | `src/server/db/*`, `services/sla.ts`, `tickets.ts`, `threading.ts`, `pipeline.ts`, `src/app/api/*` |
-| Frontend | `src/app/**/page.tsx`, `src/components/*`, `src/lib/*` |
-| Testing / demo | `tests/*`, `scripts/eval.ts`, `src/server/data/*` |
-
-Contracts are shared: DB schema `src/server/db/schema.ts`, AI contract `src/server/ai/schema.ts`, API envelope `{ ok, data } | { ok:false, error, details }` in `src/server/http.ts`.
+Built by **Team MOOSE** for HackIgnite PS01 with Next.js, React, TypeScript, Tailwind CSS, Drizzle ORM and SQLite.
