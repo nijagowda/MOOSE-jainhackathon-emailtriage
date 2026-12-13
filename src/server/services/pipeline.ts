@@ -22,6 +22,7 @@ import { URGENCY_RANK, amountInUsd } from "./rules";
 import { currentAgent, currentCompanyId, currentRole } from "../tenant";
 import { autopilotAfterEmail, autopilotSweep, type EmailOutcome } from "./autopilot";
 import { autopilotActions } from "../db/schema";
+import { snapshotDb, tursoEnabled } from "../turso";
 
 /** In-memory progress for the UI. The durable state is the emails.status column. */
 type Progress = { running: boolean; total: number; done: number; failed: number; startedAt: number | null; lastRunMs: number | null; lastError: string | null };
@@ -30,7 +31,16 @@ const g = globalThis as unknown as { __pipelines?: Map<string, PipelineState> };
 g.__pipelines ??= new Map();
 
 /** One queue per company: processing for one workspace never blocks or reports on another. */
+const requestPipelines = new WeakMap<object, PipelineState>();
 function pipelineState(): PipelineState {
+  const remote = snapshotDb("workspace:" + currentCompanyId());
+  if (remote) {
+    const existing = requestPipelines.get(remote);
+    if (existing) return existing;
+    const state = { progress: { running: false, total: 0, done: 0, failed: 0, startedAt: null, lastRunMs: null, lastError: null }, promise: null };
+    requestPipelines.set(remote, state);
+    return state;
+  }
   const key = currentCompanyId() ?? "_default";
   let st = g.__pipelines!.get(key);
   if (!st) {
@@ -383,7 +393,7 @@ export function retryFailed(emailId?: number): number {
   const db = getDb();
   const cond = emailId ? and(eq(emails.id, emailId), eq(emails.status, "failed")) : eq(emails.status, "failed");
   const res = db.update(emails).set({ status: "pending", lastError: null }).where(cond).run();
-  if (res.changes > 0) void kickProcessing();
+  if (res.changes > 0 && !tursoEnabled()) void kickProcessing();
   return res.changes;
 }
 

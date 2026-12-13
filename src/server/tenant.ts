@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { withSnapshot, WriteConflict } from "./turso";
 
 /**
  * Which company (workspace) the current request belongs to. Each company has its own SQLite file,
@@ -42,7 +43,16 @@ export function requireTeam(team: TeamRole, what: string) {
 }
 
 /** Wraps fn so it runs for the current company even when called later (e.g. from after()). */
-export function bindTenant<T>(fn: () => T): () => T {
+export function bindTenant(fn: () => Promise<void>): () => Promise<void> {
   const id = currentCompanyId();
-  return id ? () => runAsTenant(id, fn) : fn; // background work runs as "system", not as the requester's team
+  if (!id) return fn;
+  return async () => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await runAsTenant(id, () => withSnapshot("workspace:" + id, fn));
+      } catch (error) {
+        if (!(error instanceof WriteConflict) || attempt >= 3) throw error;
+      }
+    }
+  };
 }

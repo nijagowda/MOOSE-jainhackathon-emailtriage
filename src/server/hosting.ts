@@ -4,5 +4,5 @@
  * Used to tell visitors honestly that a hosted copy keeps data only temporarily.
  */
 export function storageIsTemporary() {
-  return Boolean(process.env.VERCEL) && !process.env.DATABASE_PATH;
+  return Boolean(process.env.VERCEL) && !process.env.DATABASE_PATH && !process.env.TURSO_DATABASE_URL;
 }

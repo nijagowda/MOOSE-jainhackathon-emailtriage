@@ -13,6 +13,7 @@ import { canonicalId } from "../services/extract";
 import { ingestEmails } from "../services/ingest";
 import { orderAgeDays } from "../services/orders";
 import { kickProcessing } from "../services/pipeline";
+import { tursoEnabled } from "../turso";
 import { getTicketDetail, listIncidents, listTickets } from "../services/queries";
 import { changeStatus, TICKET_LABEL } from "../services/tickets";
 import { requireTeam } from "../tenant";
@@ -438,6 +439,7 @@ export function buildMcpServer(key: ApiKeyAuth): McpServer {
         const result = { accepted: summary.accepted, duplicates: summary.duplicates.length, invalid: summary.invalid };
         if (!summary.accepted) return result;
         const work = kickProcessing();
+        if (tursoEnabled()) await work;
         if (!wait) return { ...result, note: "Processing started. Call list_needs_you or get_overview in a few seconds." };
         await Promise.race([work, new Promise((r) => setTimeout(r, 45_000))]);
         const db = getDb();

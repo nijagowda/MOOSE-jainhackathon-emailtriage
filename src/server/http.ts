@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { withSnapshot, WriteConflict } from "./turso";
 import { ZodError } from "zod";
 import { accountFromRequest } from "./auth/session";
 import { AuthError } from "./auth/store";
@@ -14,6 +15,7 @@ export function fail(error: string, status = 400, details?: unknown) {
 }
 
 function toResponse(e: unknown) {
+  if (e instanceof WriteConflict) return fail(e.message, 409);
   if (e instanceof ZodError) return fail("Validation failed", 400, e.issues.map((i) => `${i.path.join(".")}: ${i.message}`));
   if (e instanceof AuthError) return fail(e.message, e.status);
   if (e instanceof ForbiddenError) return fail(e.message, 403);
@@ -31,10 +33,13 @@ function toResponse(e: unknown) {
 export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response> | Response) {
   return async (...args: A) => {
     const req = args[0];
-    const account = req instanceof Request ? accountFromRequest(req) : null;
-    if (!account) return fail("Please log in to continue.", 401);
     try {
-      return await runAsTenant(account.companyId, () => fn(...args), account.role);
+      return await withSnapshot("auth", async () => {
+        const account = req instanceof Request ? accountFromRequest(req) : null;
+        if (!account) return fail("Please log in to continue.", 401);
+        return runAsTenant(account.companyId, () =>
+          withSnapshot("workspace:" + account.companyId, () => fn(...args)), account.role);
+      });
     } catch (e) {
       return toResponse(e);
     }
@@ -45,7 +50,7 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
 export function handlePublic<A extends unknown[]>(fn: (...args: A) => Promise<Response> | Response) {
   return async (...args: A) => {
     try {
-      return await fn(...args);
+      return await withSnapshot("auth", () => fn(...args));
     } catch (e) {
       return toResponse(e);
     }

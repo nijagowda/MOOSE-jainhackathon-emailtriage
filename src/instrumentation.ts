@@ -4,6 +4,7 @@
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  if (process.env.TURSO_DATABASE_URL || process.env.TURSO_AUTH_TOKEN) return;
   const g = globalThis as unknown as { __escalationTimer?: NodeJS.Timeout };
   if (g.__escalationTimer) return;
   const { getDb } = await import("./server/db/client");

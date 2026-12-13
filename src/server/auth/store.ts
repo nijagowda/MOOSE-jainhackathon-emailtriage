@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { snapshotDb } from "../turso";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -43,7 +44,16 @@ function authPath() {
   return path.join(process.cwd(), "data", "auth.db");
 }
 
+const initialized = new WeakSet<Database.Database>();
 function db(): Database.Database {
+  const remote = snapshotDb("auth");
+  if (remote) {
+    if (!initialized.has(remote)) {
+      initialize(remote, { db: remote, path: null });
+      initialized.add(remote);
+    }
+    return remote;
+  }
   const h = g.__authDb!;
   const file = authPath();
   if (h.db && h.path === file) {
@@ -55,6 +65,13 @@ function db(): Database.Database {
   const d = new Database(file);
   d.pragma("journal_mode = WAL");
   d.pragma("foreign_keys = ON");
+  initialize(d, h);
+  h.db = d;
+  h.path = file;
+  return d;
+}
+
+function initialize(d: Database.Database, h: Holder) {
   d.exec(`
     CREATE TABLE IF NOT EXISTS companies (
       id TEXT PRIMARY KEY,
@@ -94,9 +111,6 @@ function db(): Database.Database {
     CREATE INDEX IF NOT EXISTS api_keys_company ON api_keys(company_id);
   `);
   upgrade(d, h);
-  h.db = d;
-  h.path = file;
-  return d;
 }
 
 function upgrade(d: Database.Database, h: Holder) {

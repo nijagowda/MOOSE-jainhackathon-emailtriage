@@ -3,6 +3,7 @@ import { rateLimited } from "@/server/auth/session";
 import { authenticateApiKey } from "@/server/auth/store";
 import { buildMcpServer } from "@/server/mcp/server";
 import { runAsTenant } from "@/server/tenant";
+import { withSnapshot, WriteConflict } from "@/server/turso";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -20,6 +21,14 @@ function rpcError(status: number, message: string, extra: Record<string, string>
 }
 
 async function serve(req: Request): Promise<Response> {
+  try {
+    return await withSnapshot("auth", () => authenticated(req));
+  } catch (error) {
+    return error instanceof WriteConflict ? rpcError(409, error.message) : rpcError(503, "Storage unavailable");
+  }
+}
+
+async function authenticated(req: Request): Promise<Response> {
   const header = req.headers.get("authorization") ?? "";
   const token = /^Bearer\s+(.+)$/i.exec(header)?.[1]?.trim();
   const key = authenticateApiKey(token);
@@ -32,7 +41,7 @@ async function serve(req: Request): Promise<Response> {
 
   return runAsTenant(
     key.companyId,
-    async () => {
+    () => withSnapshot("workspace:" + key.companyId, async () => {
       const server = buildMcpServer(key);
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       await server.connect(transport);
@@ -41,7 +50,7 @@ async function serve(req: Request): Promise<Response> {
       } finally {
         void server.close();
       }
-    },
+    }),
     key.role,
     key.name,
   );

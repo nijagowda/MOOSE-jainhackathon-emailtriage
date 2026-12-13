@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { snapshotDb } from "../turso";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import fs from "node:fs";
@@ -30,8 +31,19 @@ function resolvePath(companyId: string | null) {
 }
 
 /** Opens (once) the database of the current company, runs migrations and seeds defaults. */
+const remoteHandles = new WeakMap<Database.Database, DB>();
 export function getDb(): DB {
   const companyId = currentCompanyId();
+  const remote = snapshotDb("workspace:" + companyId);
+  if (remote) {
+    const existing = remoteHandles.get(remote);
+    if (existing) return existing;
+    const db = drizzle(remote, { schema }) as DB;
+    migrate(db, { migrationsFolder: path.join(process.cwd(), "drizzle") });
+    seedDefaults(db);
+    remoteHandles.set(remote, db);
+    return db;
+  }
   const key = companyId && companyId !== DEMO_COMPANY_ID ? companyId : "_default";
   const file = resolvePath(companyId);
   const cached = g.__resolveiqDbs!.dbs.get(key);
