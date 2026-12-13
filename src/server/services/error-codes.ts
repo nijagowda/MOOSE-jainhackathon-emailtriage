@@ -9,6 +9,8 @@ export function errorCodes(text: string): Set<string> {
     out.add(`${m[1]}-${m[2]}`);
   }
   for (const m of text.matchAll(/\b([45]\d\d)\b(?=\s*(error|bad gateway|internal server|service unavailable|gateway time-?out))/gi)) out.add(`HTTP-${m[1]}`);
+  // The same HTTP status written the other way round: "error 502", "gateway error 502", "HTTP 503", "status code 500".
+  for (const m of text.matchAll(/\b(?:error|http|status)(?: code)?[:\s#]+([45]\d\d)\b/gi)) out.add(`HTTP-${m[1]}`);
   for (const m of text.matchAll(/\berror(?: code)?[:\s#]+([A-Z0-9][A-Z0-9-]{2,12})\b/gi)) if (/\d/.test(m[1])) out.add(m[1].toUpperCase());
   return out;
 }

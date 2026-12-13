@@ -10,6 +10,7 @@ import { combineAnalysis } from "@/server/services/hybrid";
 import { checkDraft } from "@/server/services/replies";
 import { DEFAULT_SETTINGS } from "@/server/services/settings-defaults";
 import type { SlaPolicyRow } from "@/server/db/types";
+import { errorCodes } from "@/server/services/error-codes";
 
 const policies = DEFAULT_SLA_POLICIES.map((p, i) => ({ ...p, id: i + 1, enabled: true, category: p.category ?? null, urgency: p.urgency ?? null })) as SlaPolicyRow[];
 const H = 3_600_000;
@@ -184,5 +185,16 @@ describe("reply guardrails", () => {
     expect(checkDraft("Your refund has been approved and processed.")).not.toHaveLength(0);
     expect(checkDraft("We will refund you within 3 days.").length).toBeGreaterThan(0);
     expect(checkDraft("Our billing team will review the charge and get back to you.")).toHaveLength(0);
+  });
+});
+
+describe("error codes for incident grouping", () => {
+  it("reads an HTTP status whichever way round it is written", () => {
+    for (const t of ["502 Bad Gateway", "the page shows a 502 error", "gateway error 502 on checkout", "HTTP 502", "status code: 502"])
+      expect(errorCodes(t).has("HTTP-502"), t).toBe(true);
+  });
+  it("does not treat quantities or order numbers as error codes", () => {
+    expect(errorCodes("We'd like 200 bottles for order ORD-93140").has("HTTP-200")).toBe(false);
+    expect([...errorCodes("order ORD-93140")]).toEqual([]);
   });
 });
